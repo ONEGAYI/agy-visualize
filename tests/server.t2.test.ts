@@ -54,11 +54,26 @@ describe('T2 契约测试：安全文件读取、原子存储、分块读取与 
       const { tools } = await pair.client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
 
-      expect([...byName.keys()].sort()).toEqual([
-        'app_get_widget',
-        'open_sidepane_canvas',
-        'render_inline_widget',
-      ]);
+      expect([...byName.keys()]).toEqual(
+        expect.arrayContaining([
+          'app_get_widget',
+          'open_sidepane_canvas',
+          'render_inline_widget',
+        ]),
+      );
+      const modelVisibleNames = tools
+        .filter((t) => {
+          const vis = (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility;
+          return !vis || vis.includes('model');
+        })
+        .map((t) => t.name)
+        .sort();
+      expect(modelVisibleNames).toEqual(['open_sidepane_canvas', 'render_inline_widget']);
+      for (const tool of tools) {
+        if (tool.name.startsWith('app_')) {
+          expect(tool._meta).toMatchObject({ ui: { visibility: ['app'] } });
+        }
+      }
 
       const inlineTool = byName.get('render_inline_widget');
       expect(inlineTool?._meta).toMatchObject({

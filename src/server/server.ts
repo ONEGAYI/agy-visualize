@@ -10,6 +10,7 @@ import {
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { readSafeWidgetFile } from './file-reader.js';
+import { registerStateTools } from './state-tools.js';
 import { WidgetStore } from './storage.js';
 import {
   INLINE_MAX_HEIGHT,
@@ -280,6 +281,10 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
           if (!loaded) {
             return errorToolResult(`未找到指定 Widget：${widgetId}`);
           }
+          if (initialState !== undefined) {
+            await store.saveState(widgetId, initialState);
+            loaded.hasInitialState = true;
+          }
           const handle: WidgetHandle = {
             ...loaded,
             isDefaultView: false,
@@ -358,6 +363,8 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
       }
     },
   );
+
+  registerStateTools(server, store);
 
   return server;
 }

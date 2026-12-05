@@ -1,7 +1,7 @@
 import { App, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { INLINE_MAX_HEIGHT, type WidgetChunk, type WidgetSurface } from '../server/types.js';
-import { attachBridgeToFrame, createBridgePlaceholder, type AgyVizBridge } from './bridge.js';
+import { attachBridgeToFrame, createAgyVizBridge, type AgyVizBridge } from './bridge.js';
 import { createViewerChrome, type ViewerChrome } from './chrome.js';
 import { mountWidgetFrame, type MountedWidgetFrame } from './sandbox-frame.js';
 import { createThemeController, type ThemeController } from './theme.js';
@@ -102,10 +102,11 @@ export async function createViewerApp(
   let currentTitle = 'AGY Visualize';
   let currentDescription: string | undefined;
   let currentMaxHeight = INLINE_MAX_HEIGHT;
-  let currentInitialState: Record<string, unknown> | undefined;
+  let currentInitialState: unknown;
   let currentFrame: MountedWidgetFrame | null = null;
   let currentBridge: AgyVizBridge | null = null;
   let renderedFromCurrentToolInput = false;
+  let pendingInputMount = false;
   let renderEpoch = 0;
 
   const unsubscribeTheme = themeController.subscribe(() => {
@@ -138,18 +139,46 @@ export async function createViewerApp(
     chrome.frameHost.appendChild(card);
   };
 
-  const mountSource = (html: string): void => {
+  const loadPersistedWidgetState = async (
+    widgetId: string,
+    fallback: unknown,
+  ): Promise<unknown> => {
+    if (!connected || !widgetId || widgetId === 'pending') {
+      return fallback;
+    }
+    if (!app.getHostCapabilities()?.serverTools) {
+      return fallback;
+    }
+    try {
+      const res = await app.callServerTool({
+        name: 'app_load_state',
+        arguments: { widgetId },
+      });
+      if (res.isError) {
+        return fallback;
+      }
+      const payload = (res.structuredContent ?? {}) as { found?: boolean; state?: unknown };
+      if (payload.found === true) {
+        return payload.state ?? null;
+      }
+    } catch {
+      // 状态读取失败时安全回退至本次传入的 initialState
+    }
+    return fallback;
+  };
+
+  const mountSource = (html: string, resolvedInitialState: unknown = currentInitialState): void => {
     chrome.clearError();
     chrome.setStatus(null);
     chrome.setTitle(currentTitle);
     chrome.setSurface(currentSurface);
     chrome.setDescription(currentDescription);
 
-    const bridge = createBridgePlaceholder({
+    const bridge = createAgyVizBridge({
       app,
       widgetId: currentWidgetId,
       surface: currentSurface,
-      initialState: currentInitialState,
+      initialState: resolvedInitialState,
       themeController,
     });
     currentBridge = bridge;
@@ -228,7 +257,10 @@ export async function createViewerApp(
       }
 
       if (epoch !== renderEpoch) return;
-      mountSource(chunks.join(''));
+      const resolvedState = await loadPersistedWidgetState(widgetId, currentInitialState);
+      if (epoch !== renderEpoch) return;
+      currentInitialState = resolvedState;
+      mountSource(chunks.join(''), resolvedState);
     } catch (err) {
       if (epoch !== renderEpoch) return;
       chrome.setStatus('加载失败');
@@ -244,7 +276,9 @@ export async function createViewerApp(
   app.ontoolinput = (params) => {
     const args = (params.arguments ?? {}) as ToolInputArgs;
     renderEpoch += 1;
+    const epoch = renderEpoch;
     renderedFromCurrentToolInput = false;
+    pendingInputMount = false;
     chrome.clearError();
 
     if (typeof args.widgetId === 'string' && args.widgetId.trim()) {
@@ -277,7 +311,26 @@ export async function createViewerApp(
 
     if (typeof args.html === 'string' && args.html.trim().length > 0 && args.filePath === undefined) {
       renderedFromCurrentToolInput = true;
-      mountSource(args.html);
+      const shouldPreloadPersisted =
+        currentWidgetId !== 'pending' &&
+        currentInitialState === undefined &&
+        connected &&
+        Boolean(app.getHostCapabilities()?.serverTools);
+
+      if (shouldPreloadPersisted) {
+        pendingInputMount = true;
+        chrome.setStatus('正在加载状态…');
+        const inlineHtml = args.html;
+        const targetWidgetId = currentWidgetId;
+        void loadPersistedWidgetState(targetWidgetId, currentInitialState).then((resolvedState) => {
+          if (epoch !== renderEpoch) return;
+          pendingInputMount = false;
+          currentInitialState = resolvedState;
+          mountSource(inlineHtml, resolvedState);
+        });
+      } else {
+        mountSource(args.html, currentInitialState);
+      }
     } else {
       chrome.setStatus('准备加载…');
     }
@@ -319,7 +372,7 @@ export async function createViewerApp(
     currentBridge?.updateMeta?.({
       widgetId: currentWidgetId,
       surface: currentSurface,
-      initialState: currentInitialState,
+      ...(wasRenderedFromInput ? {} : { initialState: currentInitialState }),
     });
 
     if (structured.isDefaultView === true) {
@@ -327,8 +380,10 @@ export async function createViewerApp(
       return;
     }
 
-    if (wasRenderedFromInput && currentFrame) {
-      chrome.setStatus(null);
+    if (wasRenderedFromInput && (currentFrame || pendingInputMount)) {
+      if (!pendingInputMount) {
+        chrome.setStatus(null);
+      }
       return;
     }
 

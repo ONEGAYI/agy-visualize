@@ -78,11 +78,31 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
       const { tools } = await pair.client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
 
-      expect([...byName.keys()].sort()).toEqual([
-        'app_get_widget',
-        'open_sidepane_canvas',
-        'render_inline_widget',
-      ]);
+      expect([...byName.keys()]).toEqual(
+        expect.arrayContaining([
+          'app_get_widget',
+          'open_sidepane_canvas',
+          'render_inline_widget',
+        ]),
+      );
+
+      // 模型可见工具严格仅包含双 Surface 渲染工具，其余 app_* 工具均仅对 app 可见
+      const modelVisibleNames = tools
+        .filter((t) => {
+          const vis = (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility;
+          return !vis || vis.includes('model');
+        })
+        .map((t) => t.name)
+        .sort();
+      expect(modelVisibleNames).toEqual(['open_sidepane_canvas', 'render_inline_widget']);
+
+      for (const tool of tools) {
+        if (tool.name.startsWith('app_')) {
+          expect(tool._meta).toMatchObject({ ui: { visibility: ['app'] } });
+          expect((tool._meta?.ui as Record<string, unknown> | undefined)?.resourceUri).toBeUndefined();
+          expect(tool._meta?.['com.google.antigravity/ui']).toBeUndefined();
+        }
+      }
 
       const inlineTool = byName.get('render_inline_widget');
       expect(inlineTool?._meta).toMatchObject({
@@ -289,11 +309,21 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
     try {
       await stdioClient.connect(stdioTransport);
       const { tools } = await stdioClient.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual([
-        'app_get_widget',
-        'open_sidepane_canvas',
-        'render_inline_widget',
-      ]);
+      expect(tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining([
+          'app_get_widget',
+          'open_sidepane_canvas',
+          'render_inline_widget',
+        ]),
+      );
+      const stdioModelVisible = tools
+        .filter((t) => {
+          const vis = (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility;
+          return !vis || vis.includes('model');
+        })
+        .map((t) => t.name)
+        .sort();
+      expect(stdioModelVisible).toEqual(['open_sidepane_canvas', 'render_inline_widget']);
       const readRes = await stdioClient.readResource({ uri: VIEWER_RESOURCE_URI });
       expect((readRes.contents[0] as { text?: string }).text).toContain('<html');
     } finally {
