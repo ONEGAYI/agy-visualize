@@ -267,7 +267,7 @@ export function normalizeWidgetHtml(
   const baseCssLines = [
     ':root { color-scheme: light dark; }',
     '*, *::before, *::after { box-sizing: border-box; }',
-    'html, body { margin: 0; padding: 0; height: auto; background: transparent; color: var(--color-text-primary, #1f2937); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-size: 14px; line-height: 1.5; }',
+    'html, body { margin: 0; padding: 0; height: auto; background: transparent; color: var(--foreground, var(--color-text-primary, #1f2937)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-size: 14px; line-height: 1.5; }',
   ];
   if (parts.isStandaloneSvg) {
     baseCssLines.push('svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }');

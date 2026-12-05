@@ -15,9 +15,16 @@
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@unocss/core": "^66.13.1",
+    "@unocss/preset-wind3": "^66.13.1",
+    "chart.js": "^4.6.2",
+    "katex": "^0.16.47",
+    "lucide": "^1.87.0",
+    "mermaid": "^11.17.2",
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
     "happy-dom": "^21.0.4",
