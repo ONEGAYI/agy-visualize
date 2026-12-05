@@ -31,6 +31,7 @@ export interface WidgetHandle {
   title: string;
   surface: WidgetSurface;
   byteLength: number;
+  truncated: boolean;
   description?: string;
   maxHeight?: number;
   hasInitialState: boolean;

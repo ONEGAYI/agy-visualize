@@ -143,6 +143,7 @@ function toWidgetHandle(record: WidgetRecord, surfaceOverride?: WidgetSurface): 
     title: record.title,
     surface: surfaceOverride ?? record.surface,
     byteLength: record.byteLength,
+    truncated: false,
     ...(record.description !== undefined ? { description: record.description } : {}),
     ...(record.maxHeight !== undefined ? { maxHeight: record.maxHeight } : {}),
     hasInitialState: record.hasInitialState,
@@ -176,11 +177,6 @@ export class WidgetStore {
       () => undefined,
     );
     return next;
-  }
-
-  getSourcePath(widgetId: string): string {
-    const safeId = assertValidWidgetId(widgetId);
-    return path.join(this.widgetsDir, `${safeId}.html`);
   }
 
   getStatePath(widgetId: string): string {

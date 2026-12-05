@@ -1,6 +1,6 @@
 import type { WidgetSummary, WidgetSurface } from '../server/types.js';
 import type { DockConfirmCallbacks } from './canvas-sync.js';
-import type { WidgetFrameError } from './sandbox-frame.js';
+import type { WidgetFrameError } from './widget-frame.js';
 
 export interface ViewerChromeOptions {
   title?: string;
@@ -19,7 +19,7 @@ export interface ViewerChromeActionHandlers {
 
 export interface ViewerChrome {
   root: HTMLElement;
-  shell: HTMLDivElement;
+  viewer: HTMLDivElement;
   topbar: HTMLElement;
   actionsSlot: HTMLDivElement;
   errorSlot: HTMLDivElement;
@@ -51,7 +51,7 @@ function ensureChromeFallbackStyles(doc: Document): void {
   const style = doc.createElement('style');
   style.id = CHROME_STYLE_ID;
   style.textContent = `
-    .agy-viz-shell {
+    .agy-viz-viewer {
       position: relative;
       width: 100%;
       display: flex;
@@ -62,7 +62,10 @@ function ensureChromeFallbackStyles(doc: Document): void {
       color: var(--color-text-primary, #1f2937);
       overflow: hidden;
     }
-    .agy-viz-shell[data-surface="canvas"] {
+    .agy-viz-viewer[data-surface="inline"][data-confirm-open="true"] {
+      min-height: 260px;
+    }
+    .agy-viz-viewer[data-surface="canvas"] {
       min-height: 100vh;
       border-radius: 0;
       border-left: 0;
@@ -194,17 +197,20 @@ function ensureChromeFallbackStyles(doc: Document): void {
       word-break: break-word;
       color: var(--color-text-primary, inherit);
     }
-    .agy-viz-confirm-overlay {
+    .agy-viz-confirm-overlay,
+    .agy-viz-modal-backdrop {
       position: absolute;
       inset: 0;
       z-index: 20;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
+      overflow-y: auto;
       padding: 12px;
       background: rgba(15, 23, 42, 0.48);
     }
     .agy-viz-confirm-card {
+      margin: auto 0;
       width: min(460px, 100%);
       border-radius: 10px;
       border: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.45));
@@ -295,7 +301,7 @@ function ensureChromeFallbackStyles(doc: Document): void {
       font-size: 13px;
       color: var(--color-text-secondary, #64748b);
     }
-    .agy-viz-shell [hidden] {
+    .agy-viz-viewer [hidden] {
       display: none !important;
     }
   `;
@@ -327,9 +333,9 @@ export function createViewerChrome(
   let handlers: ViewerChromeActionHandlers = {};
   let activeConfirmCallbacks: DockConfirmCallbacks | null = null;
 
-  const shell = doc.createElement('div');
-  shell.className = 'agy-viz-shell';
-  shell.setAttribute('data-surface', currentSurface);
+  const viewer = doc.createElement('div');
+  viewer.className = 'agy-viz-viewer';
+  viewer.setAttribute('data-surface', currentSurface);
 
   // 1. 紧凑顶栏
   const topbar = doc.createElement('header');
@@ -482,7 +488,7 @@ export function createViewerChrome(
 
   // 6. 自绘强制确认浮层（严禁使用 window.confirm）
   const confirmOverlay = doc.createElement('div');
-  confirmOverlay.className = 'agy-viz-confirm-overlay';
+  confirmOverlay.className = 'agy-viz-confirm-overlay agy-viz-modal-backdrop';
   confirmOverlay.setAttribute('data-role', 'dock-confirm-overlay');
   confirmOverlay.setAttribute('role', 'dialog');
   confirmOverlay.setAttribute('aria-modal', 'true');
@@ -512,6 +518,7 @@ export function createViewerChrome(
     const cbs = activeConfirmCallbacks;
     activeConfirmCallbacks = null;
     confirmOverlay.hidden = true;
+    viewer.removeAttribute('data-confirm-open');
     cbs?.onConfirmSend();
   });
 
@@ -524,6 +531,7 @@ export function createViewerChrome(
     const cbs = activeConfirmCallbacks;
     activeConfirmCallbacks = null;
     confirmOverlay.hidden = true;
+    viewer.removeAttribute('data-confirm-open');
     cbs?.onPresetOnly();
   });
 
@@ -536,6 +544,7 @@ export function createViewerChrome(
     const cbs = activeConfirmCallbacks;
     activeConfirmCallbacks = null;
     confirmOverlay.hidden = true;
+    viewer.removeAttribute('data-confirm-open');
     cbs?.onCancel();
   });
 
@@ -547,13 +556,13 @@ export function createViewerChrome(
   confirmCard.appendChild(confirmActions);
   confirmOverlay.appendChild(confirmCard);
 
-  shell.appendChild(topbar);
-  shell.appendChild(dockedBanner);
-  shell.appendChild(errorSlot);
-  shell.appendChild(sourcePanel);
-  shell.appendChild(frameHost);
-  shell.appendChild(confirmOverlay);
-  container.appendChild(shell);
+  viewer.appendChild(topbar);
+  viewer.appendChild(dockedBanner);
+  viewer.appendChild(errorSlot);
+  viewer.appendChild(sourcePanel);
+  viewer.appendChild(frameHost);
+  viewer.appendChild(confirmOverlay);
+  container.appendChild(viewer);
 
   const renderStatusBadge = (text: string | null): void => {
     if (text && text.trim()) {
@@ -662,6 +671,18 @@ export function createViewerChrome(
     dismissBtn.textContent = '关闭';
     dismissBtn.addEventListener('click', clearError);
 
+    if (currentSource !== null && currentSource.length > 0) {
+      const viewSourceBtn = doc.createElement('button');
+      viewSourceBtn.type = 'button';
+      viewSourceBtn.className = 'agy-viz-error-btn';
+      viewSourceBtn.setAttribute('data-action', 'view-error-source');
+      viewSourceBtn.textContent = '查看源码';
+      viewSourceBtn.addEventListener('click', () => {
+        setSourceVisible(true);
+      });
+      actions.appendChild(viewSourceBtn);
+    }
+
     actions.appendChild(toggleBtn);
     actions.appendChild(dismissBtn);
     header.appendChild(summary);
@@ -672,14 +693,14 @@ export function createViewerChrome(
   };
 
   const syncSurfaceControls = (): void => {
-    shell.setAttribute('data-surface', currentSurface);
+    viewer.setAttribute('data-surface', currentSurface);
     openCanvasBtn.hidden = currentSurface !== 'inline';
     historyControls.hidden = currentSurface !== 'canvas';
   };
 
   return {
     root: container,
-    shell,
+    viewer,
     topbar,
     actionsSlot,
     errorSlot,
@@ -808,16 +829,17 @@ export function createViewerChrome(
       docked = nextDocked;
 
       if (docked) {
-        shell.setAttribute('data-docked', 'true');
+        viewer.setAttribute('data-docked', 'true');
+        viewer.removeAttribute('data-confirm-open');
+        setSourceVisible(false);
         topbar.hidden = true;
-        sourcePanel.hidden = true;
         errorSlot.hidden = true;
         frameHost.hidden = true;
         confirmOverlay.hidden = true;
         activeConfirmCallbacks = null;
         dockedBanner.hidden = false;
       } else {
-        shell.removeAttribute('data-docked');
+        viewer.removeAttribute('data-docked');
         dockedBanner.hidden = true;
         topbar.hidden = false;
         frameHost.hidden = false;
@@ -828,11 +850,13 @@ export function createViewerChrome(
     showDockConfirmDialog(callbacks: DockConfirmCallbacks) {
       activeConfirmCallbacks = callbacks;
       confirmOverlay.hidden = false;
+      viewer.setAttribute('data-confirm-open', 'true');
     },
 
     hideDockConfirmDialog() {
       activeConfirmCallbacks = null;
       confirmOverlay.hidden = true;
+      viewer.removeAttribute('data-confirm-open');
     },
 
     dispose() {

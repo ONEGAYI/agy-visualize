@@ -742,8 +742,12 @@ export function createThemeController(initialTheme: McpUiTheme = 'light'): Theme
       applyToHostDocument(themeChanged);
 
       const snapshot = this.getState();
-      for (const listener of listeners) {
-        listener(snapshot);
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener(snapshot);
+        } catch {
+          // 隔离单个主题回调抛错，避免阻断后续监听器与宿主主题同步
+        }
       }
       return snapshot;
     },

@@ -116,7 +116,7 @@ async function setupViewerWithMockHost(options: {
   };
 
   const viewerRoot = document.createElement('div');
-  viewerRoot.id = 'app-shell';
+  viewerRoot.id = 'agy-viewer-root';
   document.body.appendChild(viewerRoot);
 
   await hostBridge.connect(hostBridgeTransport);

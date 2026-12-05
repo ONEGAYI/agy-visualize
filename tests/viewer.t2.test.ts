@@ -11,7 +11,7 @@ import { DEFAULT_CHUNK_BYTES } from '../src/server/types.js';
 import { createViewerChrome } from '../src/viewer/chrome.js';
 import { normalizeWidgetHtml } from '../src/viewer/html-normalizer.js';
 import { createViewerApp } from '../src/viewer/main.js';
-import { mountWidgetFrame } from '../src/viewer/sandbox-frame.js';
+import { mountWidgetFrame } from '../src/viewer/widget-frame.js';
 
 function configureHappyDomForIframeScripts(): void {
   const happySettings = (
@@ -103,17 +103,17 @@ describe('T2 契约测试：Viewer 渲染引擎、iframe srcdoc 隔离与 SEP-18
     expect(fullDoc).not.toMatch(/\beval\s*\(|new\s+Function\b/);
   });
 
-  it('chrome 提供固定外边框与紧凑顶栏骨架，sandbox-frame 顺序执行多段脚本、先注入钩子、隔离重绘并展示错误横幅', async () => {
-    const shellRoot = document.createElement('div');
-    document.body.appendChild(shellRoot);
+  it('chrome 提供固定外边框与紧凑顶栏骨架，widget-frame 顺序执行多段脚本、先注入钩子、隔离重绘并展示错误横幅', async () => {
+    const viewerRoot = document.createElement('div');
+    document.body.appendChild(viewerRoot);
 
-    const chrome = createViewerChrome(shellRoot, {
+    const chrome = createViewerChrome(viewerRoot, {
       title: '交互式指标卡',
       surface: 'inline',
     });
 
-    expect(shellRoot.querySelector('.agy-viz-shell')).not.toBeNull();
-    expect(shellRoot.querySelector('.agy-viz-topbar')?.textContent).toContain('交互式指标卡');
+    expect(viewerRoot.querySelector('.agy-viz-viewer')).not.toBeNull();
+    expect(viewerRoot.querySelector('.agy-viz-topbar')?.textContent).toContain('交互式指标卡');
     expect(chrome.actionsSlot).toBeDefined();
     expect(chrome.errorSlot).toBeDefined();
 
@@ -295,7 +295,7 @@ describe('T2 契约测试：Viewer 渲染引擎、iframe srcdoc 隔离与 SEP-18
     };
 
     const viewerRoot = document.createElement('div');
-    viewerRoot.id = 'app-shell';
+    viewerRoot.id = 'agy-viewer-root';
     document.body.appendChild(viewerRoot);
 
     await hostBridge.connect(hostBridgeTransport);

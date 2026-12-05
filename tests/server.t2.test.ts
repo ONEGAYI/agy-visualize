@@ -145,6 +145,7 @@ describe('T2 契约测试：安全文件读取、原子存储、分块读取与 
         title: '季度营收看板',
         surface: 'inline',
         byteLength: Buffer.byteLength(sampleHtml, 'utf8'),
+        truncated: false,
         description: '2026 Q1-Q4 对比',
         maxHeight: 520,
         hasInitialState: true,

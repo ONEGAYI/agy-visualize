@@ -55,6 +55,12 @@ export interface AgyVizBridgeContext {
   themeController: ThemeController;
 }
 
+export interface AgyVizBridgeMetaPatch {
+  widgetId?: string;
+  surface?: WidgetSurface;
+  initialState?: unknown;
+}
+
 export interface AgyVizBridge {
   readonly widgetId: string;
   readonly surface: WidgetSurface;
@@ -68,11 +74,12 @@ export interface AgyVizBridge {
   openFile(filePath: string): Promise<OpenFileActionResult>;
   getTheme(): McpUiTheme;
   onThemeChange(cb: (theme: McpUiTheme) => void): () => void;
-  updateMeta?(next: {
-    widgetId?: string;
-    surface?: WidgetSurface;
-    initialState?: unknown;
-  }): void;
+}
+
+export interface AgyVizBridgeController {
+  readonly bridge: AgyVizBridge;
+  updateMeta(next: AgyVizBridgeMetaPatch): void;
+  dispose(): void;
 }
 
 const TOGGLE_AUX_PANE_METHOD = 'com.google.antigravity/toggle-aux-pane';
@@ -214,21 +221,24 @@ export function computeBridgeCapabilities(
 }
 
 /**
- * 创建完整受控的 `window.agyViz` Bridge 实现：
- * - 按宿主实时 `app.getHostCapabilities()` 门控各项交互能力
- * - 缺失能力或宿主返回 `-32601`/`isError: true` 时安全降级，绝不抛出未捕获异常
+ * 创建完整受控的 `window.agyViz` Bridge 及其内部生命周期控制器：
+ * - 暴露给用户脚本的 `bridge` 仅含公开受控 API，绝不暴露 `updateMeta` / `dispose` 等内部控制方法
+ * - 追踪所有通过 `onThemeChange` 注册的订阅并在 `dispose()` 时彻底退订，杜绝旧帧监听泄漏
+ * - 按宿主实时 `app.getHostCapabilities()` 门控各项交互能力，缺失能力或宿主返回 `-32601`/`isError: true` 时安全降级
  * - 严格零 `eval` / `new Function`
  */
-export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridge {
+export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeController {
   let widgetId = ctx.widgetId;
   let surface = ctx.surface;
   let initialState: unknown = ctx.initialState;
   let openFileUnsupported = false;
+  let disposed = false;
+  const themeUnsubscribers = new Set<() => void>();
 
   const getCapabilities = (): AgyVizCapabilities =>
     computeBridgeCapabilities(ctx.app.getHostCapabilities(), openFileUnsupported);
 
-  return {
+  const bridge: AgyVizBridge = {
     get widgetId() {
       return widgetId;
     },
@@ -534,27 +544,43 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridge {
     },
 
     onThemeChange(cb: (theme: McpUiTheme) => void): () => void {
+      if (disposed) {
+        return () => undefined;
+      }
       let lastTheme = ctx.themeController.getState().theme;
-      return ctx.themeController.subscribe((state) => {
+      const rawUnsubscribe = ctx.themeController.subscribe((state) => {
+        if (disposed) return;
         if (state.theme !== lastTheme) {
           lastTheme = state.theme;
           cb(state.theme);
         }
       });
+      const unsubscribe = (): void => {
+        themeUnsubscribers.delete(unsubscribe);
+        rawUnsubscribe();
+      };
+      themeUnsubscribers.add(unsubscribe);
+      return unsubscribe;
     },
+  };
 
-    updateMeta(next) {
+  return {
+    bridge,
+    updateMeta(next: AgyVizBridgeMetaPatch): void {
       if (next.widgetId !== undefined) widgetId = next.widgetId;
       if (next.surface !== undefined) surface = next.surface;
       if (next.initialState !== undefined) initialState = next.initialState;
     },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const unsubscribe of Array.from(themeUnsubscribers)) {
+        unsubscribe();
+      }
+      themeUnsubscribers.clear();
+    },
   };
 }
-
-/**
- * 兼容别名：保留给早期占位调用方，内部直接委托至完整 `createAgyVizBridge`。
- */
-export const createBridgePlaceholder = createAgyVizBridge;
 
 /**
  * 仅将 `window.agyViz` 注入到同源 srcdoc iframe 的 window 上，绝不注入 `window.openai` 等第三方命名空间。

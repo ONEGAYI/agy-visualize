@@ -9,7 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createVisualizeServer } from '../src/server/server.js';
 import { createViewerApp } from '../src/viewer/main.js';
-import { mountWidgetFrame } from '../src/viewer/sandbox-frame.js';
+import { mountWidgetFrame } from '../src/viewer/widget-frame.js';
 import { SEP_1865_VARIABLE_KEYS, createThemeController } from '../src/viewer/theme.js';
 
 function configureHappyDom(): void {
@@ -397,7 +397,7 @@ A[Start] --&gt; B[End]</div>
     };
 
     const viewerRoot = document.createElement('div');
-    viewerRoot.id = 'app-shell';
+    viewerRoot.id = 'agy-viewer-root';
     document.body.appendChild(viewerRoot);
 
     await hostBridge.connect(hostBridgeTransport);

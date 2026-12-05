@@ -7,7 +7,11 @@ import {
   type WidgetSummary,
   type WidgetSurface,
 } from '../server/types.js';
-import { attachBridgeToFrame, createAgyVizBridge, type AgyVizBridge } from './bridge.js';
+import {
+  attachBridgeToFrame,
+  createAgyVizBridge,
+  type AgyVizBridgeController,
+} from './bridge.js';
 import {
   createCanvasHeartbeatController,
   createInlineDockController,
@@ -15,14 +19,15 @@ import {
 } from './canvas-sync.js';
 import { createViewerChrome, type ViewerChrome } from './chrome.js';
 import { copyTextToClipboard, exportWidgetHtml } from './export-html.js';
-import { mountWidgetFrame, type MountedWidgetFrame } from './sandbox-frame.js';
 import { createThemeController, type ThemeController } from './theme.js';
+import { mountWidgetFrame, type MountedWidgetFrame } from './widget-frame.js';
 
-interface ToolHandlePayload {
+interface ToolHandleResult {
   widgetId?: string;
   title?: string;
   surface?: WidgetSurface;
   byteLength?: number;
+  truncated?: boolean;
   description?: string;
   maxHeight?: number;
   hasInitialState?: boolean;
@@ -62,12 +67,14 @@ export interface ViewerController {
   destroy(): Promise<void>;
 }
 
-function getOrCreateShellRoot(providedRoot?: HTMLElement): HTMLElement {
+const CONFIRM_MODAL_MIN_HEIGHT = 260;
+
+function getOrCreateViewerRoot(providedRoot?: HTMLElement): HTMLElement {
   if (providedRoot) return providedRoot;
-  const existing = document.getElementById('app-shell');
+  const existing = document.getElementById('agy-viewer-root');
   if (existing) return existing;
   const created = document.createElement('div');
-  created.id = 'app-shell';
+  created.id = 'agy-viewer-root';
   document.body.appendChild(created);
   return created;
 }
@@ -92,12 +99,12 @@ function extractTextFromContent(content: unknown): string | null {
  * 创建并启动 AGY Visualize Viewer 实例：
  * - 串联 SEP-1865 App 生命周期与主题同步
  * - 支持 tool-input 直传内联源码秒开，以及通过 app_get_widget 自动分块拉取拼接
- * - 驱动 chrome.ts（固定外边框 + 紧凑顶栏）与 sandbox-frame.ts（同源 srcdoc 隔离挂载）
+ * - 驱动 chrome.ts（固定外边框 + 紧凑顶栏）与 widget-frame.ts（同源 srcdoc 隔离挂载）
  */
 export async function createViewerApp(
   options: CreateViewerAppOptions = {},
 ): Promise<ViewerController> {
-  const root = getOrCreateShellRoot(options.root);
+  const root = getOrCreateViewerRoot(options.root);
   const chrome = createViewerChrome(root, {
     title: 'AGY Visualize',
     surface: 'inline',
@@ -127,11 +134,27 @@ export async function createViewerApp(
   let currentInitialState: unknown;
   let currentRawHtml: string | null = null;
   let lastInlineHeight = 240;
+  let confirmDialogOpen = false;
+  let isDefaultCanvasView = false;
+  let mountedSurface: WidgetSurface | null = null;
+  let mountedWidgetId: string | null = null;
+  let lastInputHtml: string | null = null;
+  let plannedInputSurface: WidgetSurface | null = null;
+  let plannedInputWidgetId: string | null = null;
   let currentFrame: MountedWidgetFrame | null = null;
-  let currentBridge: AgyVizBridge | null = null;
+  let currentBridgeController: AgyVizBridgeController | null = null;
   let renderedFromCurrentToolInput = false;
   let pendingInputMount = false;
   let renderEpoch = 0;
+
+  const disposeCurrentFrameAndBridge = (): void => {
+    currentBridgeController?.dispose();
+    currentBridgeController = null;
+    currentFrame?.destroy();
+    currentFrame = null;
+    mountedSurface = null;
+    mountedWidgetId = null;
+  };
 
   const callServerTool: CallServerToolFn = async (params) => {
     const res = await app.callServerTool(params);
@@ -150,10 +173,10 @@ export async function createViewerApp(
         arguments: { limit: 20 },
       });
       if (res.isError) return;
-      const payload = (res.structuredContent ?? {}) as { widgets?: WidgetSummary[] };
-      if (Array.isArray(payload.widgets)) {
+      const listResult = (res.structuredContent ?? {}) as { widgets?: WidgetSummary[] };
+      if (Array.isArray(listResult.widgets)) {
         chrome.setHistoryList(
-          payload.widgets,
+          listResult.widgets,
           currentWidgetId !== 'pending' ? currentWidgetId : null,
         );
       }
@@ -165,12 +188,15 @@ export async function createViewerApp(
   const canvasHeartbeat = createCanvasHeartbeatController({
     callServerTool,
     getActiveWidgetId: () =>
-      currentSurface === 'canvas' && currentWidgetId !== 'pending' && currentRawHtml !== null
+      currentSurface === 'canvas' && currentWidgetId !== 'pending' && !isDefaultCanvasView
         ? currentWidgetId
         : null,
     onDockRequest: async (targetWidgetId) => {
       if (currentSurface !== 'canvas' || targetWidgetId === currentWidgetId) return;
       currentWidgetId = targetWidgetId;
+      currentInitialState = undefined;
+      currentDescription = undefined;
+      isDefaultCanvasView = false;
       const epoch = ++renderEpoch;
       await fetchAndRenderWidget(targetWidgetId, epoch);
       void refreshHistoryList();
@@ -200,9 +226,26 @@ export async function createViewerApp(
       widgetId: currentWidgetId !== 'pending' ? currentWidgetId : null,
       title: currentTitle,
     }),
-    showConfirmDialog: (callbacks) => chrome.showDockConfirmDialog(callbacks),
-    hideConfirmDialog: () => chrome.hideDockConfirmDialog(),
+    showConfirmDialog: (callbacks) => {
+      confirmDialogOpen = true;
+      chrome.showDockConfirmDialog(callbacks);
+      if (connected && currentSurface === 'inline' && !inlineDockController.isDocked()) {
+        const targetHeight = Math.max(lastInlineHeight, CONFIRM_MODAL_MIN_HEIGHT);
+        void app.sendSizeChanged({ height: targetHeight }).catch(() => undefined);
+      }
+    },
+    hideConfirmDialog: () => {
+      const wasOpen = confirmDialogOpen;
+      confirmDialogOpen = false;
+      chrome.hideDockConfirmDialog();
+      if (wasOpen && connected && currentSurface === 'inline' && !inlineDockController.isDocked()) {
+        void app.sendSizeChanged({ height: lastInlineHeight }).catch(() => undefined);
+      }
+    },
     onDockedChange: (docked) => {
+      if (docked) {
+        confirmDialogOpen = false;
+      }
       chrome.setDockedState(docked, currentTitle);
       if (connected && currentSurface === 'inline') {
         const nextHeight = docked ? 48 : lastInlineHeight;
@@ -245,6 +288,9 @@ export async function createViewerApp(
       if (!widgetId || widgetId === currentWidgetId) return;
       currentSurface = 'canvas';
       currentWidgetId = widgetId;
+      currentInitialState = undefined;
+      currentDescription = undefined;
+      isDefaultCanvasView = false;
       const epoch = ++renderEpoch;
       await fetchAndRenderWidget(widgetId, epoch);
       void refreshHistoryList();
@@ -259,8 +305,8 @@ export async function createViewerApp(
 
   const renderDefaultCanvas = (): void => {
     renderEpoch += 1;
-    currentFrame?.destroy();
-    currentFrame = null;
+    disposeCurrentFrameAndBridge();
+    isDefaultCanvasView = true;
     currentRawHtml = null;
     chrome.clearError();
     chrome.setSurface('canvas');
@@ -305,9 +351,9 @@ export async function createViewerApp(
       if (res.isError) {
         return fallback;
       }
-      const payload = (res.structuredContent ?? {}) as { found?: boolean; state?: unknown };
-      if (payload.found === true) {
-        return payload.state ?? null;
+      const stateResult = (res.structuredContent ?? {}) as { found?: boolean; state?: unknown };
+      if (stateResult.found === true) {
+        return stateResult.state ?? null;
       }
     } catch {
       // 状态读取失败时安全回退至本次传入的 initialState
@@ -316,7 +362,11 @@ export async function createViewerApp(
   };
 
   const mountSource = (html: string, resolvedInitialState: unknown = currentInitialState): void => {
+    disposeCurrentFrameAndBridge();
+    isDefaultCanvasView = false;
     currentRawHtml = html;
+    mountedSurface = currentSurface;
+    mountedWidgetId = currentWidgetId;
     chrome.clearError();
     chrome.setStatus(null);
     chrome.setTitle(currentTitle);
@@ -326,14 +376,14 @@ export async function createViewerApp(
     chrome.setOverflowHint(false);
     syncSurfaceRuntime();
 
-    const bridge = createAgyVizBridge({
+    const bridgeController = createAgyVizBridge({
       app,
       widgetId: currentWidgetId,
       surface: currentSurface,
       initialState: resolvedInitialState,
       themeController,
     });
-    currentBridge = bridge;
+    currentBridgeController = bridgeController;
 
     currentFrame = mountWidgetFrame({
       container: chrome.frameHost,
@@ -347,7 +397,7 @@ export async function createViewerApp(
           themeController.applyToDocument(frameDoc);
         },
         onBeforeUserScripts: (frameWin, frameDoc) => {
-          attachBridgeToFrame(frameWin, bridge);
+          attachBridgeToFrame(frameWin, bridgeController.bridge);
           attachOfflineLibsToFrame(frameWin, frameDoc, themeController.getState());
         },
       },
@@ -360,7 +410,10 @@ export async function createViewerApp(
           const totalHeight = clampedHeight + chrome.getTopbarHeight();
           lastInlineHeight = totalHeight;
           if (connected && !inlineDockController.isDocked()) {
-            void app.sendSizeChanged({ height: totalHeight }).catch(() => {
+            const notifiedHeight = confirmDialogOpen
+              ? Math.max(totalHeight, CONFIRM_MODAL_MIN_HEIGHT)
+              : totalHeight;
+            void app.sendSizeChanged({ height: notifiedHeight }).catch(() => {
               // 宿主未就绪或不支持时静默忽略
             });
           }
@@ -389,25 +442,24 @@ export async function createViewerApp(
           );
         }
 
-        const payload = (result.structuredContent ?? {}) as Partial<WidgetChunk>;
-        if (typeof payload.chunk !== 'string') {
+        const chunkResult = (result.structuredContent ?? {}) as Partial<WidgetChunk>;
+        if (typeof chunkResult.chunk !== 'string') {
           throw new Error(`app_get_widget 返回格式无效（widgetId=${widgetId}）`);
         }
 
         if (chunkIndex === 0) {
-          if (typeof payload.title === 'string' && payload.title.trim()) {
-            currentTitle = payload.title.trim();
+          if (typeof chunkResult.title === 'string' && chunkResult.title.trim()) {
+            currentTitle = chunkResult.title.trim();
           }
-          if (typeof payload.description === 'string') {
-            currentDescription = payload.description;
-          }
-          if (typeof payload.maxHeight === 'number') {
-            currentMaxHeight = payload.maxHeight;
+          currentDescription =
+            typeof chunkResult.description === 'string' ? chunkResult.description : undefined;
+          if (typeof chunkResult.maxHeight === 'number') {
+            currentMaxHeight = chunkResult.maxHeight;
           }
         }
 
-        chunks.push(payload.chunk);
-        if (!payload.hasMore) {
+        chunks.push(chunkResult.chunk);
+        if (!chunkResult.hasMore) {
           break;
         }
         chunkIndex += 1;
@@ -436,6 +488,10 @@ export async function createViewerApp(
     const epoch = renderEpoch;
     renderedFromCurrentToolInput = false;
     pendingInputMount = false;
+    lastInputHtml = null;
+    plannedInputSurface = null;
+    plannedInputWidgetId = null;
+    isDefaultCanvasView = false;
     inlineDockController.restoreInline();
     chrome.clearError();
     chrome.setOverflowHint(false);
@@ -470,6 +526,9 @@ export async function createViewerApp(
 
     if (typeof args.html === 'string' && args.html.trim().length > 0 && args.filePath === undefined) {
       renderedFromCurrentToolInput = true;
+      lastInputHtml = args.html;
+      plannedInputSurface = currentSurface;
+      plannedInputWidgetId = currentWidgetId;
       const shouldPreloadPersisted =
         currentWidgetId !== 'pending' &&
         currentInitialState === undefined &&
@@ -508,7 +567,7 @@ export async function createViewerApp(
       return;
     }
 
-    const structured = (result.structuredContent ?? {}) as ToolHandlePayload;
+    const structured = (result.structuredContent ?? {}) as ToolHandleResult;
     if (typeof structured.widgetId === 'string' && structured.widgetId.trim()) {
       currentWidgetId = structured.widgetId.trim();
     }
@@ -520,10 +579,13 @@ export async function createViewerApp(
     }
     if (typeof structured.description === 'string') {
       currentDescription = structured.description;
+    } else if (!wasRenderedFromInput) {
+      currentDescription = undefined;
     }
     if (typeof structured.maxHeight === 'number') {
       currentMaxHeight = structured.maxHeight;
     }
+    isDefaultCanvasView = structured.isDefaultView === true;
 
     chrome.setTitle(currentTitle);
     chrome.setSurface(currentSurface);
@@ -535,7 +597,7 @@ export async function createViewerApp(
       );
     }
     syncSurfaceRuntime();
-    currentBridge?.updateMeta?.({
+    currentBridgeController?.updateMeta({
       widgetId: currentWidgetId,
       surface: currentSurface,
       ...(wasRenderedFromInput ? {} : { initialState: currentInitialState }),
@@ -547,14 +609,55 @@ export async function createViewerApp(
     }
 
     if (wasRenderedFromInput && (currentFrame || pendingInputMount)) {
-      if (!pendingInputMount) {
-        chrome.setStatus(null);
+      const effectiveSurface = pendingInputMount ? plannedInputSurface : mountedSurface;
+      const effectiveWidgetId = pendingInputMount ? plannedInputWidgetId : mountedWidgetId;
+      const authorityChanged =
+        effectiveSurface !== currentSurface || effectiveWidgetId !== currentWidgetId;
+
+      if (!authorityChanged) {
+        if (!pendingInputMount) {
+          chrome.setStatus(null);
+        }
+        if (currentSurface === 'canvas') {
+          void refreshHistoryList();
+          canvasHeartbeat.probeNow();
+        }
+        return;
       }
-      if (currentSurface === 'canvas') {
-        void refreshHistoryList();
-        canvasHeartbeat.probeNow();
+
+      // 权威 surface 或 widgetId 发生变化（如 inline -> canvas 或 pending -> 真实 ID），必须按权威信息重挂
+      const epoch = ++renderEpoch;
+      pendingInputMount = false;
+      const htmlToRemount = lastInputHtml ?? currentRawHtml;
+      if (htmlToRemount !== null) {
+        const needsPersistedState =
+          currentInitialState === undefined &&
+          structured.hasInitialState === true &&
+          currentWidgetId !== 'pending' &&
+          connected &&
+          Boolean(app.getHostCapabilities()?.serverTools);
+
+        if (needsPersistedState) {
+          const targetWidgetId = currentWidgetId;
+          chrome.setStatus('正在加载状态…');
+          void loadPersistedWidgetState(targetWidgetId, undefined).then((resolvedState) => {
+            if (epoch !== renderEpoch) return;
+            currentInitialState = resolvedState;
+            mountSource(htmlToRemount, resolvedState);
+            if (currentSurface === 'canvas') {
+              void refreshHistoryList();
+              canvasHeartbeat.probeNow();
+            }
+          });
+        } else {
+          mountSource(htmlToRemount, currentInitialState);
+          if (currentSurface === 'canvas') {
+            void refreshHistoryList();
+            canvasHeartbeat.probeNow();
+          }
+        }
+        return;
       }
-      return;
     }
 
     if (typeof structured.widgetId === 'string' && structured.widgetId.trim()) {
@@ -587,8 +690,7 @@ export async function createViewerApp(
     canvasHeartbeat.stop();
     inlineDockController.destroy();
     chrome.dispose();
-    currentFrame?.destroy();
-    currentFrame = null;
+    disposeCurrentFrameAndBridge();
     unsubscribeTheme();
     return {};
   };
@@ -620,8 +722,7 @@ export async function createViewerApp(
       inlineDockController.destroy();
       chrome.dispose();
       unsubscribeTheme();
-      currentFrame?.destroy();
-      currentFrame = null;
+      disposeCurrentFrameAndBridge();
       await app.close().catch(() => undefined);
     },
   };
@@ -629,8 +730,8 @@ export async function createViewerApp(
 
 function shouldAutoBootstrap(): boolean {
   if (typeof document === 'undefined') return false;
-  const shell = document.getElementById('app-shell');
-  return Boolean(shell && shell.getAttribute('data-agy-viz-auto-boot') === 'true');
+  const viewerRoot = document.getElementById('agy-viewer-root');
+  return Boolean(viewerRoot && viewerRoot.getAttribute('data-agy-viz-auto-boot') === 'true');
 }
 
 if (shouldAutoBootstrap()) {
