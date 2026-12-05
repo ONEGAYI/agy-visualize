@@ -1,3 +1,4 @@
+import { attachOfflineLibsToFrame, prewarmOfflineLibs } from './offline-libs.js';
 import { App, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { INLINE_MAX_HEIGHT, type WidgetChunk, type WidgetSurface } from '../server/types.js';
@@ -84,6 +85,7 @@ export async function createViewerApp(
   chrome.setStatus('正在连接宿主…');
 
   const themeController = createThemeController();
+  void prewarmOfflineLibs();
 
   const app = new App(
     {
@@ -165,8 +167,9 @@ export async function createViewerApp(
         onThemeUpdate: (frameDoc) => {
           themeController.applyToDocument(frameDoc);
         },
-        onBeforeUserScripts: (frameWin) => {
+        onBeforeUserScripts: (frameWin, frameDoc) => {
           attachBridgeToFrame(frameWin, bridge);
+          attachOfflineLibsToFrame(frameWin, frameDoc, themeController.getState());
         },
       },
       onError: (err) => {
