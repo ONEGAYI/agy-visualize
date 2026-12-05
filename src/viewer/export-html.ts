@@ -1,4 +1,7 @@
 import type { ThemeState } from './theme.js';
+import { stripLeadingXmlProlog } from './utils.js';
+
+export const DEFAULT_REVOKE_OBJECT_URL_DELAY_MS = 1000;
 
 export interface BuildStandaloneHtmlOptions {
   title: string;
@@ -22,6 +25,7 @@ export interface ExportWidgetHtmlOptions {
   doc?: Document;
   urlApi?: ExportUrlApi;
   clipboard?: ExportClipboardApi;
+  revokeDelayMs?: number;
 }
 
 export interface ExportHtmlResult {
@@ -38,10 +42,6 @@ function escapeHtmlText(text: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-}
-
-function stripLeadingXmlProlog(source: string): string {
-  return source.replace(/^\s*<\?xml\b[^>]*\?>\s*/i, '');
 }
 
 /**
@@ -236,6 +236,14 @@ export async function exportWidgetHtml(
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const objectUrl = urlApi.createObjectURL(blob);
+    const revokeUrl = (): void => {
+      try {
+        urlApi.revokeObjectURL?.(objectUrl);
+      } catch {
+        // 忽略释放 URL 时的非致命异常
+      }
+    };
+
     const anchor = doc.createElement('a');
     anchor.href = objectUrl;
     anchor.download = filename;
@@ -244,13 +252,16 @@ export async function exportWidgetHtml(
     doc.body?.appendChild(anchor);
     try {
       anchor.click();
+    } catch (clickErr) {
+      revokeUrl();
+      throw clickErr;
     } finally {
       anchor.remove();
-      try {
-        urlApi.revokeObjectURL?.(objectUrl);
-      } catch {
-        // 忽略释放 URL 时的非致命异常
-      }
+    }
+
+    if (typeof urlApi.revokeObjectURL === 'function') {
+      const delayMs = Math.max(0, options.revokeDelayMs ?? DEFAULT_REVOKE_OBJECT_URL_DELAY_MS);
+      setTimeout(revokeUrl, delayMs);
     }
 
     return {

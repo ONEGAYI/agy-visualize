@@ -20,6 +20,7 @@ import {
 import { createViewerChrome, type ViewerChrome } from './chrome.js';
 import { copyTextToClipboard, exportWidgetHtml } from './export-html.js';
 import { createThemeController, type ThemeController } from './theme.js';
+import { extractTextFromContent } from './utils.js';
 import { mountWidgetFrame, type MountedWidgetFrame } from './widget-frame.js';
 
 interface ToolHandleResult {
@@ -79,20 +80,64 @@ function getOrCreateViewerRoot(providedRoot?: HTMLElement): HTMLElement {
   return created;
 }
 
-function extractTextFromContent(content: unknown): string | null {
-  if (!Array.isArray(content)) return null;
-  const texts: string[] = [];
-  for (const item of content) {
-    if (
-      item &&
-      typeof item === 'object' &&
-      (item as { type?: string }).type === 'text' &&
-      typeof (item as { text?: unknown }).text === 'string'
-    ) {
-      texts.push((item as { text: string }).text);
+interface FetchedWidgetData {
+  html: string;
+  title?: string;
+  description?: string;
+  maxHeight?: number;
+}
+
+async function fetchWidgetChunks(
+  app: App,
+  widgetId: string,
+  isStale: () => boolean,
+): Promise<FetchedWidgetData | null> {
+  const chunks: string[] = [];
+  let chunkIndex = 0;
+  let title: string | undefined;
+  let description: string | undefined;
+  let maxHeight: number | undefined;
+
+  while (true) {
+    if (isStale()) return null;
+    const result = await app.callServerTool({
+      name: 'app_get_widget',
+      arguments: { widgetId, chunkIndex },
+    });
+    if (isStale()) return null;
+
+    if (result.isError) {
+      throw new Error(
+        extractTextFromContent(result.content) ?? `读取 Widget 失败（widgetId=${widgetId}）`,
+      );
     }
+
+    const chunkResult = (result.structuredContent ?? {}) as Partial<WidgetChunk>;
+    if (typeof chunkResult.chunk !== 'string') {
+      throw new Error(`app_get_widget 返回格式无效（widgetId=${widgetId}）`);
+    }
+
+    if (chunkIndex === 0) {
+      if (typeof chunkResult.title === 'string' && chunkResult.title.trim()) {
+        title = chunkResult.title.trim();
+      }
+      description = typeof chunkResult.description === 'string' ? chunkResult.description : undefined;
+      if (typeof chunkResult.maxHeight === 'number') {
+        maxHeight = chunkResult.maxHeight;
+      }
+    }
+
+    chunks.push(chunkResult.chunk);
+    if (!chunkResult.hasMore) {
+      return {
+        html: chunks.join(''),
+        title,
+        description,
+        maxHeight,
+      };
+    }
+    chunkIndex += 1;
   }
-  return texts.length > 0 ? texts.join('\n') : null;
 }
 
 /**
@@ -127,7 +172,7 @@ export async function createViewerApp(
 
   let connected = false;
   let currentSurface: WidgetSurface = 'inline';
-  let currentWidgetId = 'pending';
+  let currentWidgetId: string | null = null;
   let currentTitle = 'AGY Visualize';
   let currentDescription: string | undefined;
   let currentMaxHeight = INLINE_MAX_HEIGHT;
@@ -146,6 +191,19 @@ export async function createViewerApp(
   let renderedFromCurrentToolInput = false;
   let pendingInputMount = false;
   let renderEpoch = 0;
+
+  const resetPendingInput = (): void => {
+    pendingInputMount = false;
+    lastInputHtml = null;
+    plannedInputSurface = null;
+    plannedInputWidgetId = null;
+  };
+
+  const canPreloadPersistedState = (): boolean =>
+    currentInitialState === undefined &&
+    currentWidgetId !== null &&
+    connected &&
+    Boolean(app.getHostCapabilities()?.serverTools);
 
   const disposeCurrentFrameAndBridge = (): void => {
     currentBridgeController?.dispose();
@@ -175,10 +233,7 @@ export async function createViewerApp(
       if (res.isError) return;
       const listResult = (res.structuredContent ?? {}) as { widgets?: WidgetSummary[] };
       if (Array.isArray(listResult.widgets)) {
-        chrome.setHistoryList(
-          listResult.widgets,
-          currentWidgetId !== 'pending' ? currentWidgetId : null,
-        );
+        chrome.setHistoryList(listResult.widgets, currentWidgetId);
       }
     } catch {
       // 忽略拉取历史列表失败
@@ -188,23 +243,22 @@ export async function createViewerApp(
   const canvasHeartbeat = createCanvasHeartbeatController({
     callServerTool,
     getActiveWidgetId: () =>
-      currentSurface === 'canvas' && currentWidgetId !== 'pending' && !isDefaultCanvasView
+      currentSurface === 'canvas' && currentWidgetId !== null && !isDefaultCanvasView
         ? currentWidgetId
         : null,
     onDockRequest: async (targetWidgetId) => {
       if (currentSurface !== 'canvas' || targetWidgetId === currentWidgetId) return;
-      currentWidgetId = targetWidgetId;
-      currentInitialState = undefined;
-      currentDescription = undefined;
-      isDefaultCanvasView = false;
-      const epoch = ++renderEpoch;
-      await fetchAndRenderWidget(targetWidgetId, epoch);
-      void refreshHistoryList();
-      canvasHeartbeat.probeNow();
+      await switchCanvasWidget(targetWidgetId);
     },
     intervalMs: options.canvasSyncOptions?.heartbeatIntervalMs,
     rafTimeoutMs: options.canvasSyncOptions?.heartbeatRafTimeoutMs,
   });
+
+  const notifyCanvasMounted = (): void => {
+    if (currentSurface !== 'canvas') return;
+    void refreshHistoryList();
+    canvasHeartbeat.probeNow();
+  };
 
   const inlineDockController = createInlineDockController({
     callServerTool,
@@ -223,7 +277,7 @@ export async function createViewerApp(
       }
     },
     getWidgetMeta: () => ({
-      widgetId: currentWidgetId !== 'pending' ? currentWidgetId : null,
+      widgetId: currentWidgetId,
       title: currentTitle,
     }),
     showConfirmDialog: (callbacks) => {
@@ -286,15 +340,7 @@ export async function createViewerApp(
     },
     onSelectHistoryWidget: async (widgetId) => {
       if (!widgetId || widgetId === currentWidgetId) return;
-      currentSurface = 'canvas';
-      currentWidgetId = widgetId;
-      currentInitialState = undefined;
-      currentDescription = undefined;
-      isDefaultCanvasView = false;
-      const epoch = ++renderEpoch;
-      await fetchAndRenderWidget(widgetId, epoch);
-      void refreshHistoryList();
-      canvasHeartbeat.probeNow();
+      await switchCanvasWidget(widgetId);
     },
     onRefreshHistory: () => refreshHistoryList(),
   });
@@ -334,10 +380,10 @@ export async function createViewerApp(
   };
 
   const loadPersistedWidgetState = async (
-    widgetId: string,
+    widgetId: string | null,
     fallback: unknown,
   ): Promise<unknown> => {
-    if (!connected || !widgetId || widgetId === 'pending') {
+    if (!connected || !widgetId) {
       return fallback;
     }
     if (!app.getHostCapabilities()?.serverTools) {
@@ -422,64 +468,49 @@ export async function createViewerApp(
     });
   };
 
-  const fetchAndRenderWidget = async (widgetId: string, epoch: number): Promise<void> => {
+  const fetchAndRenderWidget = async (widgetId: string, epoch: number): Promise<boolean> => {
     chrome.setStatus('正在加载内容…');
     try {
-      const chunks: string[] = [];
-      let chunkIndex = 0;
+      const fetched = await fetchWidgetChunks(app, widgetId, () => epoch !== renderEpoch);
+      if (!fetched || epoch !== renderEpoch) return false;
 
-      while (true) {
-        if (epoch !== renderEpoch) return;
-        const result = await app.callServerTool({
-          name: 'app_get_widget',
-          arguments: { widgetId, chunkIndex },
-        });
-        if (epoch !== renderEpoch) return;
-
-        if (result.isError) {
-          throw new Error(
-            extractTextFromContent(result.content) ?? `读取 Widget 失败（widgetId=${widgetId}）`,
-          );
-        }
-
-        const chunkResult = (result.structuredContent ?? {}) as Partial<WidgetChunk>;
-        if (typeof chunkResult.chunk !== 'string') {
-          throw new Error(`app_get_widget 返回格式无效（widgetId=${widgetId}）`);
-        }
-
-        if (chunkIndex === 0) {
-          if (typeof chunkResult.title === 'string' && chunkResult.title.trim()) {
-            currentTitle = chunkResult.title.trim();
-          }
-          currentDescription =
-            typeof chunkResult.description === 'string' ? chunkResult.description : undefined;
-          if (typeof chunkResult.maxHeight === 'number') {
-            currentMaxHeight = chunkResult.maxHeight;
-          }
-        }
-
-        chunks.push(chunkResult.chunk);
-        if (!chunkResult.hasMore) {
-          break;
-        }
-        chunkIndex += 1;
+      if (fetched.title !== undefined) {
+        currentTitle = fetched.title;
+      }
+      currentDescription = fetched.description;
+      if (fetched.maxHeight !== undefined) {
+        currentMaxHeight = fetched.maxHeight;
       }
 
-      if (epoch !== renderEpoch) return;
       const resolvedState = await loadPersistedWidgetState(widgetId, currentInitialState);
-      if (epoch !== renderEpoch) return;
+      if (epoch !== renderEpoch) return false;
       currentInitialState = resolvedState;
-      mountSource(chunks.join(''), resolvedState);
+      mountSource(fetched.html, resolvedState);
+      return true;
     } catch (err) {
-      if (epoch !== renderEpoch) return;
+      if (epoch !== renderEpoch) return false;
       chrome.setStatus('加载失败');
       chrome.showError({
         kind: 'mount',
         message: err instanceof Error ? err.message : String(err),
         stack: err instanceof Error ? err.stack : undefined,
       });
+      return false;
     }
   };
+
+  async function switchCanvasWidget(targetWidgetId: string): Promise<void> {
+    currentSurface = 'canvas';
+    currentWidgetId = targetWidgetId;
+    currentInitialState = undefined;
+    currentDescription = undefined;
+    isDefaultCanvasView = false;
+    const epoch = ++renderEpoch;
+    const mounted = await fetchAndRenderWidget(targetWidgetId, epoch);
+    if (mounted && epoch === renderEpoch) {
+      notifyCanvasMounted();
+    }
+  }
 
   // 必须在 app.connect() 之前注册全部生命周期处理器
   app.ontoolinput = (params) => {
@@ -487,20 +518,14 @@ export async function createViewerApp(
     renderEpoch += 1;
     const epoch = renderEpoch;
     renderedFromCurrentToolInput = false;
-    pendingInputMount = false;
-    lastInputHtml = null;
-    plannedInputSurface = null;
-    plannedInputWidgetId = null;
+    resetPendingInput();
     isDefaultCanvasView = false;
     inlineDockController.restoreInline();
     chrome.clearError();
     chrome.setOverflowHint(false);
 
-    if (typeof args.widgetId === 'string' && args.widgetId.trim()) {
-      currentWidgetId = args.widgetId.trim();
-    } else {
-      currentWidgetId = 'pending';
-    }
+    currentWidgetId =
+      typeof args.widgetId === 'string' && args.widgetId.trim() ? args.widgetId.trim() : null;
 
     if (typeof args.title === 'string' && args.title.trim()) {
       currentTitle = args.title.trim();
@@ -513,11 +538,10 @@ export async function createViewerApp(
         : undefined;
     chrome.setDescription(currentDescription);
 
-    if (typeof args.maxHeight === 'number' && Number.isFinite(args.maxHeight)) {
-      currentMaxHeight = args.maxHeight;
-    } else {
-      currentMaxHeight = INLINE_MAX_HEIGHT;
-    }
+    currentMaxHeight =
+      typeof args.maxHeight === 'number' && Number.isFinite(args.maxHeight)
+        ? args.maxHeight
+        : INLINE_MAX_HEIGHT;
 
     currentInitialState =
       args.initialState && typeof args.initialState === 'object' && !Array.isArray(args.initialState)
@@ -529,17 +553,12 @@ export async function createViewerApp(
       lastInputHtml = args.html;
       plannedInputSurface = currentSurface;
       plannedInputWidgetId = currentWidgetId;
-      const shouldPreloadPersisted =
-        currentWidgetId !== 'pending' &&
-        currentInitialState === undefined &&
-        connected &&
-        Boolean(app.getHostCapabilities()?.serverTools);
 
-      if (shouldPreloadPersisted) {
+      if (canPreloadPersistedState()) {
         pendingInputMount = true;
         chrome.setStatus('正在加载状态…');
         const inlineHtml = args.html;
-        const targetWidgetId = currentWidgetId;
+        const targetWidgetId = currentWidgetId!;
         void loadPersistedWidgetState(targetWidgetId, currentInitialState).then((resolvedState) => {
           if (epoch !== renderEpoch) return;
           pendingInputMount = false;
@@ -559,6 +578,8 @@ export async function createViewerApp(
     renderedFromCurrentToolInput = false;
 
     if (result.isError) {
+      renderEpoch += 1;
+      resetPendingInput();
       chrome.setStatus('执行出错');
       chrome.showError({
         kind: 'mount',
@@ -591,10 +612,7 @@ export async function createViewerApp(
     chrome.setSurface(currentSurface);
     chrome.setDescription(currentDescription);
     if (Array.isArray(structured.recentWidgets)) {
-      chrome.setHistoryList(
-        structured.recentWidgets,
-        currentWidgetId !== 'pending' ? currentWidgetId : null,
-      );
+      chrome.setHistoryList(structured.recentWidgets, currentWidgetId);
     }
     syncSurfaceRuntime();
     currentBridgeController?.updateMeta({
@@ -611,50 +629,40 @@ export async function createViewerApp(
     if (wasRenderedFromInput && (currentFrame || pendingInputMount)) {
       const effectiveSurface = pendingInputMount ? plannedInputSurface : mountedSurface;
       const effectiveWidgetId = pendingInputMount ? plannedInputWidgetId : mountedWidgetId;
-      const authorityChanged =
-        effectiveSurface !== currentSurface || effectiveWidgetId !== currentWidgetId;
+      const surfaceChanged = effectiveSurface !== currentSurface;
+      const existingWidgetChanged =
+        effectiveWidgetId !== null && effectiveWidgetId !== currentWidgetId;
+      const missingPersistedState =
+        currentInitialState === undefined && structured.hasInitialState === true;
+      const needsAuthorityRemount =
+        surfaceChanged || existingWidgetChanged || missingPersistedState;
 
-      if (!authorityChanged) {
+      if (!needsAuthorityRemount) {
         if (!pendingInputMount) {
           chrome.setStatus(null);
         }
-        if (currentSurface === 'canvas') {
-          void refreshHistoryList();
-          canvasHeartbeat.probeNow();
-        }
+        notifyCanvasMounted();
         return;
       }
 
-      // 权威 surface 或 widgetId 发生变化（如 inline -> canvas 或 pending -> 真实 ID），必须按权威信息重挂
+      // 权威 surface 或既有 widgetId 发生变化（如 inline -> canvas）或发现持久化状态时，按权威信息重挂
       const epoch = ++renderEpoch;
-      pendingInputMount = false;
       const htmlToRemount = lastInputHtml ?? currentRawHtml;
+      pendingInputMount = false;
       if (htmlToRemount !== null) {
-        const needsPersistedState =
-          currentInitialState === undefined &&
-          structured.hasInitialState === true &&
-          currentWidgetId !== 'pending' &&
-          connected &&
-          Boolean(app.getHostCapabilities()?.serverTools);
-
-        if (needsPersistedState) {
-          const targetWidgetId = currentWidgetId;
+        if (canPreloadPersistedState()) {
+          disposeCurrentFrameAndBridge();
+          const targetWidgetId = currentWidgetId!;
           chrome.setStatus('正在加载状态…');
           void loadPersistedWidgetState(targetWidgetId, undefined).then((resolvedState) => {
             if (epoch !== renderEpoch) return;
             currentInitialState = resolvedState;
             mountSource(htmlToRemount, resolvedState);
-            if (currentSurface === 'canvas') {
-              void refreshHistoryList();
-              canvasHeartbeat.probeNow();
-            }
+            notifyCanvasMounted();
           });
         } else {
           mountSource(htmlToRemount, currentInitialState);
-          if (currentSurface === 'canvas') {
-            void refreshHistoryList();
-            canvasHeartbeat.probeNow();
-          }
+          notifyCanvasMounted();
         }
         return;
       }
@@ -662,10 +670,9 @@ export async function createViewerApp(
 
     if (typeof structured.widgetId === 'string' && structured.widgetId.trim()) {
       const epoch = ++renderEpoch;
-      void fetchAndRenderWidget(structured.widgetId.trim(), epoch).then(() => {
-        if (currentSurface === 'canvas') {
-          void refreshHistoryList();
-          canvasHeartbeat.probeNow();
+      void fetchAndRenderWidget(structured.widgetId.trim(), epoch).then((mounted) => {
+        if (mounted && epoch === renderEpoch) {
+          notifyCanvasMounted();
         }
       });
     } else if (currentSurface === 'canvas') {
@@ -675,6 +682,8 @@ export async function createViewerApp(
 
   app.ontoolcancelled = (params) => {
     renderEpoch += 1;
+    renderedFromCurrentToolInput = false;
+    resetPendingInput();
     chrome.setStatus('已取消');
     chrome.showError({
       kind: 'mount',

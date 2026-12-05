@@ -6,9 +6,12 @@ import {
   DEFAULT_MAX_TOTAL_BYTES,
   DEFAULT_MAX_WIDGET_COUNT,
   MAX_WIDGET_STATE_BYTES,
+  type LoadStateResult,
+  type SaveStateResult,
   type WidgetChunk,
   type WidgetHandle,
   type WidgetIndexFile,
+  type WidgetMetadataBase,
   type WidgetRecord,
   type WidgetSummary,
   type WidgetSurface,
@@ -122,15 +125,52 @@ function computeUtf8ChunkRanges(buf: Buffer, chunkSize: number): ByteRange[] {
   return ranges;
 }
 
-function toWidgetSummary(record: WidgetRecord): WidgetSummary {
+function serializeWidgetState(
+  state: unknown,
+  label = 'Widget State',
+): { serialized: string; byteLength: number } {
+  if (state === undefined) {
+    throw new Error('参数错误：state 不能为空（undefined）。');
+  }
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(state, null, 2);
+  } catch (err) {
+    throw new Error(
+      `参数错误：state 无法序列化为 JSON（${err instanceof Error ? err.message : String(err)}）。`,
+    );
+  }
+  if (json === undefined) {
+    throw new Error('参数错误：state 必须为合法 JSON 可序列化值。');
+  }
+  const serialized = `${json}\n`;
+  const byteLength = Buffer.byteLength(serialized, 'utf8');
+  if (byteLength > MAX_WIDGET_STATE_BYTES) {
+    throw new Error(
+      `${label} 体积超出 256 KiB 上限（当前 ${byteLength} bytes，上限 ${MAX_WIDGET_STATE_BYTES} bytes）。`,
+    );
+  }
+  return { serialized, byteLength };
+}
+
+function pickWidgetMetadataBase(
+  record: WidgetRecord,
+  overrides?: { surface?: WidgetSurface; byteLength?: number },
+): WidgetMetadataBase {
   return {
     widgetId: record.widgetId,
     title: record.title,
-    surface: record.surface,
+    surface: overrides?.surface ?? record.surface,
     ...(record.description !== undefined ? { description: record.description } : {}),
     ...(record.maxHeight !== undefined ? { maxHeight: record.maxHeight } : {}),
     hasInitialState: record.hasInitialState,
-    byteLength: record.byteLength,
+    byteLength: overrides?.byteLength ?? record.byteLength,
+  };
+}
+
+function toWidgetSummary(record: WidgetRecord): WidgetSummary {
+  return {
+    ...pickWidgetMetadataBase(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     lastAccessedAt: record.lastAccessedAt,
@@ -139,14 +179,8 @@ function toWidgetSummary(record: WidgetRecord): WidgetSummary {
 
 function toWidgetHandle(record: WidgetRecord, surfaceOverride?: WidgetSurface): WidgetHandle {
   return {
-    widgetId: record.widgetId,
-    title: record.title,
-    surface: surfaceOverride ?? record.surface,
-    byteLength: record.byteLength,
+    ...pickWidgetMetadataBase(record, { surface: surfaceOverride }),
     truncated: false,
-    ...(record.description !== undefined ? { description: record.description } : {}),
-    ...(record.maxHeight !== undefined ? { maxHeight: record.maxHeight } : {}),
-    hasInitialState: record.hasInitialState,
   };
 }
 
@@ -262,13 +296,7 @@ export class WidgetStore {
 
       let serializedState: string | null = null;
       if (input.initialState !== undefined) {
-        serializedState = `${JSON.stringify(input.initialState, null, 2)}\n`;
-        const stateBytes = Buffer.byteLength(serializedState, 'utf8');
-        if (stateBytes > MAX_WIDGET_STATE_BYTES) {
-          throw new Error(
-            `initialState 体积超出 256 KiB 上限（当前 ${stateBytes} bytes，上限 ${MAX_WIDGET_STATE_BYTES} bytes）。`,
-          );
-        }
+        serializedState = serializeWidgetState(input.initialState, 'initialState').serialized;
       }
 
       const index = await this.readIndex();
@@ -379,13 +407,7 @@ export class WidgetStore {
       const chunk = buf.toString('utf8', range.start, range.end);
 
       return {
-        widgetId: record.widgetId,
-        title: record.title,
-        surface: record.surface,
-        ...(record.description !== undefined ? { description: record.description } : {}),
-        ...(record.maxHeight !== undefined ? { maxHeight: record.maxHeight } : {}),
-        hasInitialState: record.hasInitialState,
-        byteLength: buf.byteLength,
+        ...pickWidgetMetadataBase(record, { byteLength: buf.byteLength }),
         chunkIndex,
         totalChunks: ranges.length,
         chunk,
@@ -403,19 +425,14 @@ export class WidgetStore {
     });
   }
 
-  async saveState(widgetId: string, state: unknown): Promise<number> {
+  async saveState(widgetId: string, state: unknown): Promise<SaveStateResult> {
     return this.enqueue(async () => {
       const safeId = assertValidWidgetId(widgetId);
-      const serialized = `${JSON.stringify(state, null, 2)}\n`;
-      const stateBytes = Buffer.byteLength(serialized, 'utf8');
-      if (stateBytes > MAX_WIDGET_STATE_BYTES) {
-        throw new Error(
-          `Widget State 体积超出 256 KiB 上限（当前 ${stateBytes} bytes，上限 ${MAX_WIDGET_STATE_BYTES} bytes）。`,
-        );
-      }
+      const { serialized, byteLength } = serializeWidgetState(state, 'Widget State');
 
+      const nowIso = new Date().toISOString();
       const index = await this.readIndex();
-      const record = this.promoteRecord(index, safeId, new Date().toISOString());
+      const record = this.promoteRecord(index, safeId, nowIso);
       if (!record) {
         throw new Error(`未找到 Widget：${safeId}（无法保存状态）。`);
       }
@@ -423,16 +440,23 @@ export class WidgetStore {
       const stateFileName = `${safeId}.state.json`;
       await atomicWriteFile(path.join(this.widgetsDir, stateFileName), serialized);
       record.stateFileName = stateFileName;
-      record.stateByteLength = stateBytes;
-      record.updatedAt = new Date().toISOString();
+      record.stateByteLength = byteLength;
+      record.updatedAt = nowIso;
+      if (state !== null && state !== undefined) {
+        record.hasInitialState = true;
+      }
 
       await this.evictIfNeeded(index);
       await this.writeIndex(index);
-      return stateBytes;
+      return {
+        widgetId: safeId,
+        stateByteLength: byteLength,
+        updatedAt: nowIso,
+      };
     });
   }
 
-  async loadState(widgetId: string): Promise<unknown | null> {
+  async loadState(widgetId: string): Promise<LoadStateResult> {
     return this.enqueue(async () => {
       const safeId = assertValidWidgetId(widgetId);
       const index = await this.readIndex();
@@ -445,12 +469,23 @@ export class WidgetStore {
 
       const statePath = path.join(this.widgetsDir, record.stateFileName ?? `${safeId}.state.json`);
       try {
-        const raw = await fs.readFile(statePath, 'utf8');
-        return JSON.parse(raw) as unknown;
+        const buf = await fs.readFile(statePath);
+        const state = JSON.parse(buf.toString('utf8')) as unknown;
+        return {
+          widgetId: safeId,
+          found: true,
+          state,
+          stateByteLength: buf.byteLength,
+        };
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') {
-          return null;
+          return {
+            widgetId: safeId,
+            found: false,
+            state: null,
+            stateByteLength: 0,
+          };
         }
         throw err;
       }

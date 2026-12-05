@@ -1,61 +1,11 @@
-import fs from 'node:fs/promises';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { assertValidWidgetId, type WidgetStore } from './storage.js';
-import { MAX_WIDGET_STATE_BYTES } from './types.js';
+import type { WidgetStore } from './storage.js';
+import { errorToolResult } from './tool-result.js';
+import type { LoadStateResult, SaveStateResult } from './types.js';
 
-export interface SaveStateResult {
-  widgetId: string;
-  stateByteLength: number;
-  updatedAt: string;
-}
-
-export interface LoadStateResult {
-  widgetId: string;
-  found: boolean;
-  state: unknown | null;
-  stateByteLength: number;
-}
-
-function errorToolResult(message: string) {
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: 'text' as const,
-        text: message,
-      },
-    ],
-  };
-}
-
-/**
- * 校验并测量待持久化状态的 JSON 字节数（与 WidgetStore.saveState 序列化格式保持一致）。
- */
-export function measureWidgetStateBytes(state: unknown): number {
-  if (state === undefined) {
-    throw new Error('参数错误：state 不能为空（undefined）。');
-  }
-  let serialized: string | undefined;
-  try {
-    serialized = JSON.stringify(state, null, 2);
-  } catch (err) {
-    throw new Error(
-      `参数错误：state 无法序列化为 JSON（${err instanceof Error ? err.message : String(err)}）。`,
-    );
-  }
-  if (serialized === undefined) {
-    throw new Error('参数错误：state 必须为合法 JSON 可序列化值。');
-  }
-  const bytes = Buffer.byteLength(`${serialized}\n`, 'utf8');
-  if (bytes > MAX_WIDGET_STATE_BYTES) {
-    throw new Error(
-      `Widget State 体积超出 256 KiB 上限（当前 ${bytes} bytes，上限 ${MAX_WIDGET_STATE_BYTES} bytes）。`,
-    );
-  }
-  return bytes;
-}
+export type { LoadStateResult, SaveStateResult };
 
 /**
  * 注册仅对 Viewer 可见（visibility: ["app"]）的 Widget State 持久化私有工具：
@@ -87,28 +37,15 @@ export function registerStateTools(server: McpServer, store: WidgetStore): void 
     },
     async ({ widgetId, state }) => {
       try {
-        const safeId = assertValidWidgetId(widgetId);
-        measureWidgetStateBytes(state);
-
-        const stateByteLength = await store.saveState(safeId, state);
-        const widgets = await store.listWidgets();
-        const updatedRecord = widgets.find((w) => w.widgetId === safeId);
-        const updatedAt = updatedRecord?.updatedAt ?? new Date().toISOString();
-
-        const payload: SaveStateResult = {
-          widgetId: safeId,
-          stateByteLength,
-          updatedAt,
-        };
-
+        const saveResult = await store.saveState(widgetId, state);
         return {
           content: [
             {
               type: 'text',
-              text: `已保存 Widget 状态（widgetId=${safeId}，${stateByteLength} bytes）。`,
+              text: `已保存 Widget 状态（widgetId=${saveResult.widgetId}，${saveResult.stateByteLength} bytes）。`,
             },
           ],
-          structuredContent: payload as unknown as Record<string, unknown>,
+          structuredContent: saveResult as unknown as Record<string, unknown>,
         };
       } catch (err) {
         return errorToolResult(err instanceof Error ? err.message : String(err));
@@ -137,42 +74,17 @@ export function registerStateTools(server: McpServer, store: WidgetStore): void 
     },
     async ({ widgetId }) => {
       try {
-        const safeId = assertValidWidgetId(widgetId);
-        const state = await store.loadState(safeId);
-
-        let found = false;
-        let stateByteLength = 0;
-        const statePath = store.getStatePath(safeId);
-        try {
-          const stat = await fs.stat(statePath);
-          if (stat.isFile()) {
-            found = true;
-            stateByteLength = stat.size;
-          }
-        } catch (err) {
-          const code = (err as NodeJS.ErrnoException).code;
-          if (code !== 'ENOENT') {
-            throw err;
-          }
-        }
-
-        const payload: LoadStateResult = {
-          widgetId: safeId,
-          found,
-          state: found ? state : null,
-          stateByteLength,
-        };
-
+        const loadResult = await store.loadState(widgetId);
         return {
           content: [
             {
               type: 'text',
-              text: found
-                ? `已读取 Widget 状态（widgetId=${safeId}，${stateByteLength} bytes）。`
-                : `Widget 尚无已保存状态（widgetId=${safeId}）。`,
+              text: loadResult.found
+                ? `已读取 Widget 状态（widgetId=${loadResult.widgetId}，${loadResult.stateByteLength} bytes）。`
+                : `Widget 尚无已保存状态（widgetId=${loadResult.widgetId}）。`,
             },
           ],
-          structuredContent: payload as unknown as Record<string, unknown>,
+          structuredContent: loadResult as unknown as Record<string, unknown>,
         };
       } catch (err) {
         return errorToolResult(err instanceof Error ? err.message : String(err));

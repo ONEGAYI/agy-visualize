@@ -10,7 +10,7 @@ export const INLINE_MAX_HEIGHT = 800;
 
 export const ALLOWED_WIDGET_EXTENSIONS = new Set(['.html', '.htm', '.svg']);
 
-export interface WidgetRecord {
+export interface WidgetMetadataBase {
   widgetId: string;
   title: string;
   surface: WidgetSurface;
@@ -18,6 +18,9 @@ export interface WidgetRecord {
   maxHeight?: number;
   hasInitialState: boolean;
   byteLength: number;
+}
+
+export interface WidgetRecord extends WidgetMetadataBase {
   stateByteLength: number;
   createdAt: string;
   updatedAt: string;
@@ -26,45 +29,37 @@ export interface WidgetRecord {
   stateFileName?: string;
 }
 
-export interface WidgetHandle {
-  widgetId: string;
-  title: string;
-  surface: WidgetSurface;
-  byteLength: number;
+export interface WidgetHandle extends WidgetMetadataBase {
   truncated: boolean;
-  description?: string;
-  maxHeight?: number;
-  hasInitialState: boolean;
   isDefaultView?: boolean;
 }
 
-export interface WidgetSummary {
-  widgetId: string;
-  title: string;
-  surface: WidgetSurface;
-  description?: string;
-  maxHeight?: number;
-  hasInitialState: boolean;
-  byteLength: number;
+export interface WidgetSummary extends WidgetMetadataBase {
   createdAt: string;
   updatedAt: string;
   lastAccessedAt: string;
 }
 
-export interface WidgetChunk {
-  widgetId: string;
-  title: string;
-  surface: WidgetSurface;
-  description?: string;
-  maxHeight?: number;
-  hasInitialState: boolean;
-  byteLength: number;
+export interface WidgetChunk extends WidgetMetadataBase {
   chunkIndex: number;
   totalChunks: number;
   chunk: string;
   hasMore: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SaveStateResult {
+  widgetId: string;
+  stateByteLength: number;
+  updatedAt: string;
+}
+
+export interface LoadStateResult {
+  widgetId: string;
+  found: boolean;
+  state: unknown | null;
+  stateByteLength: number;
 }
 
 export interface WidgetIndexFile {

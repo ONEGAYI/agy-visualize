@@ -160,10 +160,16 @@ function ensureChromeFallbackStyles(doc: Document): void {
       font-weight: 600;
     }
     .agy-viz-btn-primary {
-      border-color: var(--color-border-info, #2563eb);
-      background: var(--color-background-info, #2563eb);
-      color: #ffffff;
+      border-color: var(--primary, var(--color-text-info, #2563eb));
+      background: var(--primary, var(--color-text-info, #2563eb));
+      color: var(--primary-foreground, var(--color-text-inverse, #ffffff));
       font-weight: 600;
+    }
+    .agy-viz-btn-primary:hover:not(:disabled) {
+      border-color: var(--primary, var(--color-text-info, #2563eb));
+      background: var(--primary, var(--color-text-info, #2563eb));
+      color: var(--primary-foreground, var(--color-text-inverse, #ffffff));
+      opacity: 0.92;
     }
     .agy-viz-docked-banner {
       display: flex;
@@ -308,36 +314,51 @@ function ensureChromeFallbackStyles(doc: Document): void {
   doc.head.appendChild(style);
 }
 
-/**
- * 创建固定外边框 + 双 Surface 工具栏的 Viewer 外壳：
- * - Inline：在侧栏打开（支持 >800px 溢出高亮）、源码切换、一键复制、独立 HTML 导出、单行收起占位条与自绘确认浮层；
- * - Canvas：历史 Widget 下拉切换器 + 刷新按钮、源码切换、一键复制、独立 HTML 导出。
- */
-export function createViewerChrome(
-  container: HTMLElement,
-  options: ViewerChromeOptions = {},
-): ViewerChrome {
-  const doc = container.ownerDocument ?? document;
-  ensureChromeFallbackStyles(doc);
+function createActionButton(
+  doc: Document,
+  action: string,
+  text: string,
+  extraClass?: string,
+): HTMLButtonElement {
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = extraClass ? `agy-viz-btn ${extraClass}` : 'agy-viz-btn';
+  btn.setAttribute('data-action', action);
+  btn.textContent = text;
+  return btn;
+}
 
-  container.innerHTML = '';
+interface TopbarSection {
+  el: HTMLElement;
+  actionsSlot: HTMLDivElement;
+  setTitle(title: string): void;
+  setDescription(description?: string): void;
+  setSurface(surface: WidgetSurface): void;
+  setStatus(statusText: string | null): void;
+  showNotice(noticeText: string, durationMs?: number): void;
+  setOverflowHint(overflowed: boolean, surface: WidgetSurface): void;
+  setSourceEnabled(enabled: boolean): void;
+  setSourcePressed(pressed: boolean): void;
+  setHistoryList(widgets: WidgetSummary[], activeWidgetId?: string | null): void;
+  dispose(): void;
+}
 
-  let currentSurface: WidgetSurface = options.surface ?? 'inline';
-  let currentTitle = options.title?.trim() || 'AGY Visualize';
-  let currentSource: string | null = null;
-  let docked = false;
-  let hasError = false;
+function createTopbarSection(
+  doc: Document,
+  initialTitle: string,
+  initialSurface: WidgetSurface,
+  initialDescription: string | undefined,
+  callbacks: {
+    getHandlers: () => ViewerChromeActionHandlers;
+    hasSource: () => boolean;
+    onToggleSource: () => void;
+    onExportHtml: () => void;
+  },
+): TopbarSection {
   let persistentStatus: string | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
-  let handlers: ViewerChromeActionHandlers = {};
-  let activeConfirmCallbacks: DockConfirmCallbacks | null = null;
 
-  const viewer = doc.createElement('div');
-  viewer.className = 'agy-viz-viewer';
-  viewer.setAttribute('data-surface', currentSurface);
-
-  // 1. 紧凑顶栏
   const topbar = doc.createElement('header');
   topbar.className = 'agy-viz-topbar';
 
@@ -346,16 +367,15 @@ export function createViewerChrome(
 
   const titleEl = doc.createElement('span');
   titleEl.className = 'agy-viz-title';
-  titleEl.textContent = currentTitle;
-  if (options.description) {
-    titleEl.title = options.description;
+  titleEl.textContent = initialTitle;
+  if (initialDescription) {
+    titleEl.title = initialDescription;
   }
 
-  // Canvas 历史下拉切换器
   const historyControls = doc.createElement('div');
   historyControls.className = 'agy-viz-history-controls';
   historyControls.setAttribute('data-role', 'history-controls');
-  historyControls.hidden = currentSurface !== 'canvas';
+  historyControls.hidden = initialSurface !== 'canvas';
 
   const historySelect = doc.createElement('select');
   historySelect.className = 'agy-viz-history-select';
@@ -366,22 +386,17 @@ export function createViewerChrome(
   emptyOption.value = '';
   emptyOption.textContent = '暂无历史 Widget';
   historySelect.appendChild(emptyOption);
-
   historySelect.addEventListener('change', () => {
     const selectedId = historySelect.value;
     if (selectedId) {
-      void handlers.onSelectHistoryWidget?.(selectedId);
+      void callbacks.getHandlers().onSelectHistoryWidget?.(selectedId);
     }
   });
 
-  const refreshHistoryBtn = doc.createElement('button');
-  refreshHistoryBtn.type = 'button';
-  refreshHistoryBtn.className = 'agy-viz-btn';
-  refreshHistoryBtn.setAttribute('data-action', 'refresh-history');
-  refreshHistoryBtn.textContent = '刷新';
+  const refreshHistoryBtn = createActionButton(doc, 'refresh-history', '刷新');
   refreshHistoryBtn.title = '刷新历史 Widget 列表';
   refreshHistoryBtn.addEventListener('click', () => {
-    void handlers.onRefreshHistory?.();
+    void callbacks.getHandlers().onRefreshHistory?.();
   });
 
   historyControls.appendChild(historySelect);
@@ -396,42 +411,46 @@ export function createViewerChrome(
   topbarLeft.appendChild(historyControls);
   topbarLeft.appendChild(statusEl);
 
-  // 右侧工具动作槽位
   const actionsSlot = doc.createElement('div');
   actionsSlot.className = 'agy-viz-topbar-actions';
   actionsSlot.setAttribute('data-slot', 'actions');
 
-  const openCanvasBtn = doc.createElement('button');
-  openCanvasBtn.type = 'button';
-  openCanvasBtn.className = 'agy-viz-btn';
-  openCanvasBtn.setAttribute('data-action', 'open-in-canvas');
-  openCanvasBtn.textContent = '在侧栏打开';
-  openCanvasBtn.hidden = currentSurface !== 'inline';
+  const openCanvasBtn = createActionButton(doc, 'open-in-canvas', '在侧栏打开');
+  openCanvasBtn.hidden = initialSurface !== 'inline';
   openCanvasBtn.addEventListener('click', () => {
-    void handlers.onOpenInCanvas?.();
+    void callbacks.getHandlers().onOpenInCanvas?.();
   });
 
-  const sourceBtn = doc.createElement('button');
-  sourceBtn.type = 'button';
-  sourceBtn.className = 'agy-viz-btn';
-  sourceBtn.setAttribute('data-action', 'toggle-source');
+  const sourceBtn = createActionButton(doc, 'toggle-source', '源码');
   sourceBtn.setAttribute('aria-pressed', 'false');
-  sourceBtn.textContent = '源码';
   sourceBtn.disabled = true;
+  sourceBtn.addEventListener('click', callbacks.onToggleSource);
 
-  const copyBtn = doc.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'agy-viz-btn';
-  copyBtn.setAttribute('data-action', 'copy-source');
-  copyBtn.textContent = '复制';
+  const copyBtn = createActionButton(doc, 'copy-source', '复制');
   copyBtn.disabled = true;
+  copyBtn.addEventListener('click', () => {
+    if (!callbacks.hasSource()) return;
+    void (async () => {
+      const ok = await Promise.resolve(callbacks.getHandlers().onCopySource?.());
+      if (!ok) return;
+      if (copyFeedbackTimer !== null) {
+        clearTimeout(copyFeedbackTimer);
+      }
+      copyBtn.textContent = '已复制';
+      copyFeedbackTimer = setTimeout(() => {
+        copyFeedbackTimer = null;
+        copyBtn.textContent = '复制';
+      }, 1800);
+    })();
+  });
 
-  const exportBtn = doc.createElement('button');
-  exportBtn.type = 'button';
-  exportBtn.className = 'agy-viz-btn';
-  exportBtn.setAttribute('data-action', 'export-html');
-  exportBtn.textContent = '导出';
+  const exportBtn = createActionButton(doc, 'export-html', '导出');
   exportBtn.disabled = true;
+  exportBtn.addEventListener('click', () => {
+    if (callbacks.hasSource()) {
+      callbacks.onExportHtml();
+    }
+  });
 
   actionsSlot.appendChild(openCanvasBtn);
   actionsSlot.appendChild(sourceBtn);
@@ -440,129 +459,6 @@ export function createViewerChrome(
 
   topbar.appendChild(topbarLeft);
   topbar.appendChild(actionsSlot);
-
-  // 2. Inline 单行「已在侧栏打开」收起态占位条
-  const dockedBanner = doc.createElement('div');
-  dockedBanner.className = 'agy-viz-docked-banner';
-  dockedBanner.setAttribute('data-role', 'docked-banner');
-  dockedBanner.hidden = true;
-
-  const dockedText = doc.createElement('span');
-  dockedText.className = 'agy-viz-docked-text';
-  dockedText.textContent = `「${currentTitle}」已在侧栏打开`;
-
-  const restoreBtn = doc.createElement('button');
-  restoreBtn.type = 'button';
-  restoreBtn.className = 'agy-viz-btn';
-  restoreBtn.setAttribute('data-action', 'restore-inline');
-  restoreBtn.textContent = '恢复内联显示';
-  restoreBtn.addEventListener('click', () => {
-    handlers.onRestoreInline?.();
-  });
-
-  dockedBanner.appendChild(dockedText);
-  dockedBanner.appendChild(restoreBtn);
-
-  // 3. 报错横幅挂载区
-  const errorSlot = doc.createElement('div');
-  errorSlot.className = 'agy-viz-error-slot';
-  errorSlot.setAttribute('data-slot', 'error-banner');
-  errorSlot.setAttribute('role', 'alert');
-  errorSlot.hidden = true;
-
-  // 4. 只读源码面板
-  const sourcePanel = doc.createElement('div');
-  sourcePanel.className = 'agy-viz-source-panel';
-  sourcePanel.setAttribute('data-role', 'source-panel');
-  sourcePanel.hidden = true;
-
-  const sourceCodeEl = doc.createElement('pre');
-  sourceCodeEl.className = 'agy-viz-source-code';
-  sourceCodeEl.setAttribute('data-role', 'source-code');
-  sourcePanel.appendChild(sourceCodeEl);
-
-  // 5. 同源 srcdoc iframe 挂载宿主
-  const frameHost = doc.createElement('div');
-  frameHost.className = 'agy-viz-frame-host';
-  frameHost.setAttribute('data-slot', 'frame-host');
-
-  // 6. 自绘强制确认浮层（严禁使用 window.confirm）
-  const confirmOverlay = doc.createElement('div');
-  confirmOverlay.className = 'agy-viz-confirm-overlay agy-viz-modal-backdrop';
-  confirmOverlay.setAttribute('data-role', 'dock-confirm-overlay');
-  confirmOverlay.setAttribute('role', 'dialog');
-  confirmOverlay.setAttribute('aria-modal', 'true');
-  confirmOverlay.hidden = true;
-
-  const confirmCard = doc.createElement('div');
-  confirmCard.className = 'agy-viz-confirm-card';
-
-  const confirmTitle = doc.createElement('h3');
-  confirmTitle.className = 'agy-viz-confirm-title';
-  confirmTitle.textContent = '在侧栏画布中打开';
-
-  const confirmDesc = doc.createElement('p');
-  confirmDesc.className = 'agy-viz-confirm-desc';
-  confirmDesc.textContent =
-    '当前侧栏未打开或已折叠，受宿主协议限制需发送一条消息触发 AI 调用 open_sidepane_canvas 自动弹开侧栏（会消耗一次模型调用）。';
-
-  const confirmActions = doc.createElement('div');
-  confirmActions.className = 'agy-viz-confirm-actions';
-
-  const confirmSendBtn = doc.createElement('button');
-  confirmSendBtn.type = 'button';
-  confirmSendBtn.className = 'agy-viz-btn agy-viz-btn-primary';
-  confirmSendBtn.setAttribute('data-action', 'confirm-send-open-canvas');
-  confirmSendBtn.textContent = '确认发送并打开侧栏';
-  confirmSendBtn.addEventListener('click', () => {
-    const cbs = activeConfirmCallbacks;
-    activeConfirmCallbacks = null;
-    confirmOverlay.hidden = true;
-    viewer.removeAttribute('data-confirm-open');
-    cbs?.onConfirmSend();
-  });
-
-  const presetOnlyBtn = doc.createElement('button');
-  presetOnlyBtn.type = 'button';
-  presetOnlyBtn.className = 'agy-viz-btn';
-  presetOnlyBtn.setAttribute('data-action', 'preset-dock-only');
-  presetOnlyBtn.textContent = '仅预设目标，手动从「插件 → Visualize」打开（零模型消耗）';
-  presetOnlyBtn.addEventListener('click', () => {
-    const cbs = activeConfirmCallbacks;
-    activeConfirmCallbacks = null;
-    confirmOverlay.hidden = true;
-    viewer.removeAttribute('data-confirm-open');
-    cbs?.onPresetOnly();
-  });
-
-  const cancelConfirmBtn = doc.createElement('button');
-  cancelConfirmBtn.type = 'button';
-  cancelConfirmBtn.className = 'agy-viz-btn';
-  cancelConfirmBtn.setAttribute('data-action', 'cancel-dock-confirm');
-  cancelConfirmBtn.textContent = '取消';
-  cancelConfirmBtn.addEventListener('click', () => {
-    const cbs = activeConfirmCallbacks;
-    activeConfirmCallbacks = null;
-    confirmOverlay.hidden = true;
-    viewer.removeAttribute('data-confirm-open');
-    cbs?.onCancel();
-  });
-
-  confirmActions.appendChild(confirmSendBtn);
-  confirmActions.appendChild(presetOnlyBtn);
-  confirmActions.appendChild(cancelConfirmBtn);
-  confirmCard.appendChild(confirmTitle);
-  confirmCard.appendChild(confirmDesc);
-  confirmCard.appendChild(confirmActions);
-  confirmOverlay.appendChild(confirmCard);
-
-  viewer.appendChild(topbar);
-  viewer.appendChild(dockedBanner);
-  viewer.appendChild(errorSlot);
-  viewer.appendChild(sourcePanel);
-  viewer.appendChild(frameHost);
-  viewer.appendChild(confirmOverlay);
-  container.appendChild(viewer);
 
   const renderStatusBadge = (text: string | null): void => {
     if (text && text.trim()) {
@@ -576,46 +472,134 @@ export function createViewerChrome(
     }
   };
 
-  const setSourceVisible = (visible: boolean): void => {
-    const canShow = Boolean(visible && currentSource !== null && !docked);
-    sourcePanel.hidden = !canShow;
-    sourceBtn.setAttribute('aria-pressed', String(canShow));
-    sourceBtn.textContent = canShow ? '收起源码' : '源码';
-  };
+  return {
+    el: topbar,
+    actionsSlot,
 
-  sourceBtn.addEventListener('click', () => {
-    setSourceVisible(sourcePanel.hidden);
-  });
+    setTitle(title: string) {
+      titleEl.textContent = title;
+    },
 
-  copyBtn.addEventListener('click', () => {
-    if (currentSource === null) return;
-    void (async () => {
-      const ok = await Promise.resolve(handlers.onCopySource?.());
-      if (ok) {
-        if (copyFeedbackTimer !== null) {
-          clearTimeout(copyFeedbackTimer);
-        }
-        copyBtn.textContent = '已复制';
-        copyFeedbackTimer = setTimeout(() => {
-          copyFeedbackTimer = null;
-          copyBtn.textContent = '复制';
-        }, 1800);
+    setDescription(description?: string) {
+      if (description && description.trim()) {
+        titleEl.title = description.trim();
+      } else {
+        titleEl.removeAttribute('title');
       }
-    })();
-  });
+    },
 
-  exportBtn.addEventListener('click', () => {
-    if (currentSource === null) return;
-    void handlers.onExportHtml?.();
-  });
+    setSurface(surface: WidgetSurface) {
+      openCanvasBtn.hidden = surface !== 'inline';
+      historyControls.hidden = surface !== 'canvas';
+    },
 
-  const clearError = (): void => {
+    setStatus(statusText: string | null) {
+      persistentStatus = statusText && statusText.trim() ? statusText.trim() : null;
+      if (noticeTimer === null) {
+        renderStatusBadge(persistentStatus);
+      }
+    },
+
+    showNotice(noticeText: string, durationMs = 5000) {
+      if (noticeTimer !== null) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+      }
+      renderStatusBadge(noticeText);
+      if (durationMs > 0) {
+        noticeTimer = setTimeout(() => {
+          noticeTimer = null;
+          renderStatusBadge(persistentStatus);
+        }, durationMs);
+      }
+    },
+
+    setOverflowHint(overflowed: boolean, surface: WidgetSurface) {
+      if (overflowed && surface === 'inline') {
+        openCanvasBtn.classList.add('agy-viz-btn-highlight');
+        openCanvasBtn.setAttribute('data-highlighted', 'true');
+        openCanvasBtn.textContent = '内容较高 · 在侧栏打开';
+        openCanvasBtn.title = '内容高度超过 800px 发生溢出，建议在侧栏全高画布中查看';
+      } else {
+        openCanvasBtn.classList.remove('agy-viz-btn-highlight');
+        openCanvasBtn.removeAttribute('data-highlighted');
+        openCanvasBtn.textContent = '在侧栏打开';
+        openCanvasBtn.removeAttribute('title');
+      }
+    },
+
+    setSourceEnabled(enabled: boolean) {
+      sourceBtn.disabled = !enabled;
+      copyBtn.disabled = !enabled;
+      exportBtn.disabled = !enabled;
+    },
+
+    setSourcePressed(pressed: boolean) {
+      sourceBtn.setAttribute('aria-pressed', String(pressed));
+      sourceBtn.textContent = pressed ? '收起源码' : '源码';
+    },
+
+    setHistoryList(widgets: WidgetSummary[], activeWidgetId?: string | null) {
+      historySelect.innerHTML = '';
+      if (widgets.length === 0) {
+        const opt = doc.createElement('option');
+        opt.value = '';
+        opt.textContent = '暂无历史 Widget';
+        historySelect.appendChild(opt);
+        historySelect.disabled = true;
+        return;
+      }
+
+      historySelect.disabled = false;
+      for (const widget of widgets) {
+        const opt = doc.createElement('option');
+        opt.value = widget.widgetId;
+        opt.textContent = widget.title;
+        if (activeWidgetId && widget.widgetId === activeWidgetId) {
+          opt.selected = true;
+        }
+        historySelect.appendChild(opt);
+      }
+      if (activeWidgetId && widgets.some((w) => w.widgetId === activeWidgetId)) {
+        historySelect.value = activeWidgetId;
+      }
+    },
+
+    dispose() {
+      if (noticeTimer !== null) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+      }
+      if (copyFeedbackTimer !== null) {
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = null;
+      }
+    },
+  };
+}
+
+interface ErrorBannerSection {
+  el: HTMLDivElement;
+  show(error: WidgetFrameError, docked: boolean, hasSource: boolean): void;
+  clear(): void;
+  syncDocked(docked: boolean): void;
+}
+
+function createErrorBanner(doc: Document, onViewSource: () => void): ErrorBannerSection {
+  let hasError = false;
+  const errorSlot = doc.createElement('div');
+  errorSlot.className = 'agy-viz-error-slot';
+  errorSlot.setAttribute('data-slot', 'error-banner');
+  errorSlot.setAttribute('role', 'alert');
+  errorSlot.hidden = true;
+
+  const clear = (): void => {
     hasError = false;
     errorSlot.innerHTML = '';
     errorSlot.hidden = true;
   };
 
-  const showError = (error: WidgetFrameError): void => {
+  const show = (error: WidgetFrameError, docked: boolean, hasSource: boolean): void => {
     hasError = true;
     errorSlot.innerHTML = '';
     errorSlot.hidden = docked;
@@ -669,17 +653,15 @@ export function createViewerChrome(
     dismissBtn.className = 'agy-viz-error-btn';
     dismissBtn.setAttribute('data-action', 'dismiss-error');
     dismissBtn.textContent = '关闭';
-    dismissBtn.addEventListener('click', clearError);
+    dismissBtn.addEventListener('click', clear);
 
-    if (currentSource !== null && currentSource.length > 0) {
+    if (hasSource) {
       const viewSourceBtn = doc.createElement('button');
       viewSourceBtn.type = 'button';
       viewSourceBtn.className = 'agy-viz-error-btn';
       viewSourceBtn.setAttribute('data-action', 'view-error-source');
       viewSourceBtn.textContent = '查看源码';
-      viewSourceBtn.addEventListener('click', () => {
-        setSourceVisible(true);
-      });
+      viewSourceBtn.addEventListener('click', onViewSource);
       actions.appendChild(viewSourceBtn);
     }
 
@@ -692,65 +674,229 @@ export function createViewerChrome(
     errorSlot.appendChild(detailsEl);
   };
 
-  const syncSurfaceControls = (): void => {
-    viewer.setAttribute('data-surface', currentSurface);
-    openCanvasBtn.hidden = currentSurface !== 'inline';
-    historyControls.hidden = currentSurface !== 'canvas';
+  return {
+    el: errorSlot,
+    show,
+    clear,
+    syncDocked(docked: boolean) {
+      errorSlot.hidden = docked || !hasError;
+    },
   };
+}
+
+interface DockConfirmOverlaySection {
+  el: HTMLDivElement;
+  show(callbacks: DockConfirmCallbacks): void;
+  hide(): void;
+}
+
+function createDockConfirmOverlay(doc: Document, viewer: HTMLElement): DockConfirmOverlaySection {
+  let activeCallbacks: DockConfirmCallbacks | null = null;
+
+  const confirmOverlay = doc.createElement('div');
+  confirmOverlay.className = 'agy-viz-confirm-overlay agy-viz-modal-backdrop';
+  confirmOverlay.setAttribute('data-role', 'dock-confirm-overlay');
+  confirmOverlay.setAttribute('role', 'dialog');
+  confirmOverlay.setAttribute('aria-modal', 'true');
+  confirmOverlay.hidden = true;
+
+  const confirmCard = doc.createElement('div');
+  confirmCard.className = 'agy-viz-confirm-card';
+
+  const confirmTitle = doc.createElement('h3');
+  confirmTitle.className = 'agy-viz-confirm-title';
+  confirmTitle.textContent = '在侧栏画布中打开';
+
+  const confirmDesc = doc.createElement('p');
+  confirmDesc.className = 'agy-viz-confirm-desc';
+  confirmDesc.textContent =
+    '当前侧栏未打开或已折叠，受宿主协议限制需发送一条消息触发 AI 调用 open_sidepane_canvas 自动弹开侧栏（会消耗一次模型调用）。';
+
+  const confirmActions = doc.createElement('div');
+  confirmActions.className = 'agy-viz-confirm-actions';
+
+  const closeWithAction = (invoke?: (cbs: DockConfirmCallbacks) => void): void => {
+    const cbs = activeCallbacks;
+    activeCallbacks = null;
+    confirmOverlay.hidden = true;
+    viewer.removeAttribute('data-confirm-open');
+    if (cbs && invoke) {
+      invoke(cbs);
+    }
+  };
+
+  const confirmSendBtn = createActionButton(
+    doc,
+    'confirm-send-open-canvas',
+    '确认发送并打开侧栏',
+    'agy-viz-btn-primary',
+  );
+  confirmSendBtn.addEventListener('click', () => {
+    closeWithAction((cbs) => cbs.onConfirmSend());
+  });
+
+  const presetOnlyBtn = createActionButton(
+    doc,
+    'preset-dock-only',
+    '仅预设目标，手动从「插件 → Visualize」打开（零模型消耗）',
+  );
+  presetOnlyBtn.addEventListener('click', () => {
+    closeWithAction((cbs) => cbs.onPresetOnly());
+  });
+
+  const cancelConfirmBtn = createActionButton(doc, 'cancel-dock-confirm', '取消');
+  cancelConfirmBtn.addEventListener('click', () => {
+    closeWithAction((cbs) => cbs.onCancel());
+  });
+
+  confirmActions.appendChild(confirmSendBtn);
+  confirmActions.appendChild(presetOnlyBtn);
+  confirmActions.appendChild(cancelConfirmBtn);
+  confirmCard.appendChild(confirmTitle);
+  confirmCard.appendChild(confirmDesc);
+  confirmCard.appendChild(confirmActions);
+  confirmOverlay.appendChild(confirmCard);
+
+  return {
+    el: confirmOverlay,
+    show(callbacks: DockConfirmCallbacks) {
+      activeCallbacks = callbacks;
+      confirmOverlay.hidden = false;
+      viewer.setAttribute('data-confirm-open', 'true');
+    },
+    hide() {
+      closeWithAction();
+    },
+  };
+}
+
+/**
+ * 创建固定外边框 + 双 Surface 工具栏的 Viewer 外壳：
+ * - Inline：在侧栏打开（支持 >800px 溢出高亮）、源码切换、一键复制、独立 HTML 导出、单行收起占位条与自绘确认浮层；
+ * - Canvas：历史 Widget 下拉切换器 + 刷新按钮、源码切换、一键复制、独立 HTML 导出。
+ */
+export function createViewerChrome(
+  container: HTMLElement,
+  options: ViewerChromeOptions = {},
+): ViewerChrome {
+  const doc = container.ownerDocument ?? document;
+  ensureChromeFallbackStyles(doc);
+  container.innerHTML = '';
+
+  let currentSurface: WidgetSurface = options.surface ?? 'inline';
+  let currentTitle = options.title?.trim() || 'AGY Visualize';
+  let currentSource: string | null = null;
+  let docked = false;
+  let handlers: ViewerChromeActionHandlers = {};
+
+  const viewer = doc.createElement('div');
+  viewer.className = 'agy-viz-viewer';
+  viewer.setAttribute('data-surface', currentSurface);
+
+  // 1. 只读源码面板
+  const sourcePanel = doc.createElement('div');
+  sourcePanel.className = 'agy-viz-source-panel';
+  sourcePanel.setAttribute('data-role', 'source-panel');
+  sourcePanel.hidden = true;
+
+  const sourceCodeEl = doc.createElement('pre');
+  sourceCodeEl.className = 'agy-viz-source-code';
+  sourceCodeEl.setAttribute('data-role', 'source-code');
+  sourcePanel.appendChild(sourceCodeEl);
+
+  const setSourceVisible = (visible: boolean): void => {
+    const canShow = Boolean(visible && currentSource !== null && !docked);
+    sourcePanel.hidden = !canShow;
+    topbar.setSourcePressed(canShow);
+  };
+
+  // 2. 紧凑顶栏
+  const topbar = createTopbarSection(doc, currentTitle, currentSurface, options.description, {
+    getHandlers: () => handlers,
+    hasSource: () => currentSource !== null,
+    onToggleSource: () => setSourceVisible(sourcePanel.hidden),
+    onExportHtml: () => {
+      void handlers.onExportHtml?.();
+    },
+  });
+
+  // 3. Inline 单行「已在侧栏打开」收起态占位条
+  const dockedBanner = doc.createElement('div');
+  dockedBanner.className = 'agy-viz-docked-banner';
+  dockedBanner.setAttribute('data-role', 'docked-banner');
+  dockedBanner.hidden = true;
+
+  const dockedText = doc.createElement('span');
+  dockedText.className = 'agy-viz-docked-text';
+  dockedText.textContent = `「${currentTitle}」已在侧栏打开`;
+
+  const restoreBtn = createActionButton(doc, 'restore-inline', '恢复内联显示');
+  restoreBtn.addEventListener('click', () => {
+    handlers.onRestoreInline?.();
+  });
+  dockedBanner.appendChild(dockedText);
+  dockedBanner.appendChild(restoreBtn);
+
+  // 4. 报错横幅挂载区
+  const errorBanner = createErrorBanner(doc, () => setSourceVisible(true));
+
+  // 5. 同源 srcdoc iframe 挂载宿主
+  const frameHost = doc.createElement('div');
+  frameHost.className = 'agy-viz-frame-host';
+  frameHost.setAttribute('data-slot', 'frame-host');
+
+  // 6. 自绘强制确认浮层（严禁使用 window.confirm）
+  const confirmOverlay = createDockConfirmOverlay(doc, viewer);
+
+  viewer.appendChild(topbar.el);
+  viewer.appendChild(dockedBanner);
+  viewer.appendChild(errorBanner.el);
+  viewer.appendChild(sourcePanel);
+  viewer.appendChild(frameHost);
+  viewer.appendChild(confirmOverlay.el);
+  container.appendChild(viewer);
 
   return {
     root: container,
     viewer,
-    topbar,
-    actionsSlot,
-    errorSlot,
+    topbar: topbar.el,
+    actionsSlot: topbar.actionsSlot,
+    errorSlot: errorBanner.el,
     frameHost,
 
     setTitle(title: string) {
       currentTitle = title.trim() || 'AGY Visualize';
-      titleEl.textContent = currentTitle;
+      topbar.setTitle(currentTitle);
       dockedText.textContent = `「${currentTitle}」已在侧栏打开`;
     },
 
     setSurface(surface: WidgetSurface) {
       currentSurface = surface;
-      syncSurfaceControls();
+      viewer.setAttribute('data-surface', currentSurface);
+      topbar.setSurface(currentSurface);
     },
 
     setDescription(description?: string) {
-      if (description && description.trim()) {
-        titleEl.title = description.trim();
-      } else {
-        titleEl.removeAttribute('title');
-      }
+      topbar.setDescription(description);
     },
 
     setStatus(statusText: string | null) {
-      persistentStatus = statusText && statusText.trim() ? statusText.trim() : null;
-      if (noticeTimer === null) {
-        renderStatusBadge(persistentStatus);
-      }
+      topbar.setStatus(statusText);
     },
 
     showNotice(noticeText: string, durationMs = 5000) {
-      if (noticeTimer !== null) {
-        clearTimeout(noticeTimer);
-        noticeTimer = null;
-      }
-      renderStatusBadge(noticeText);
-      if (durationMs > 0) {
-        noticeTimer = setTimeout(() => {
-          noticeTimer = null;
-          renderStatusBadge(persistentStatus);
-        }, durationMs);
-      }
+      topbar.showNotice(noticeText, durationMs);
     },
 
-    showError,
-    clearError,
+    showError(error: WidgetFrameError) {
+      const hasSource = currentSource !== null && currentSource.length > 0;
+      errorBanner.show(error, docked, hasSource);
+    },
+
+    clearError: errorBanner.clear,
 
     getTopbarHeight() {
-      const target = docked ? dockedBanner : topbar;
+      const target = docked ? dockedBanner : topbar.el;
       const rect = target.getBoundingClientRect?.();
       if (rect && typeof rect.height === 'number' && rect.height > 0) {
         return Math.ceil(rect.height);
@@ -763,26 +909,14 @@ export function createViewerChrome(
     },
 
     setOverflowHint(overflowed: boolean) {
-      if (overflowed && currentSurface === 'inline') {
-        openCanvasBtn.classList.add('agy-viz-btn-highlight');
-        openCanvasBtn.setAttribute('data-highlighted', 'true');
-        openCanvasBtn.textContent = '内容较高 · 在侧栏打开';
-        openCanvasBtn.title = '内容高度超过 800px 发生溢出，建议在侧栏全高画布中查看';
-      } else {
-        openCanvasBtn.classList.remove('agy-viz-btn-highlight');
-        openCanvasBtn.removeAttribute('data-highlighted');
-        openCanvasBtn.textContent = '在侧栏打开';
-        openCanvasBtn.removeAttribute('title');
-      }
+      topbar.setOverflowHint(overflowed, currentSurface);
     },
 
     setSourceCode(source: string | null) {
       currentSource = source;
       const hasSource = source !== null && source.length > 0;
       sourceCodeEl.textContent = source ?? '';
-      sourceBtn.disabled = !hasSource;
-      copyBtn.disabled = !hasSource;
-      exportBtn.disabled = !hasSource;
+      topbar.setSourceEnabled(hasSource);
       if (!hasSource) {
         setSourceVisible(false);
       }
@@ -794,81 +928,39 @@ export function createViewerChrome(
       return !sourcePanel.hidden;
     },
 
-    setHistoryList(widgets: WidgetSummary[], activeWidgetId?: string | null) {
-      historySelect.innerHTML = '';
-      if (widgets.length === 0) {
-        const opt = doc.createElement('option');
-        opt.value = '';
-        opt.textContent = '暂无历史 Widget';
-        historySelect.appendChild(opt);
-        historySelect.disabled = true;
-        return;
-      }
-
-      historySelect.disabled = false;
-      for (const widget of widgets) {
-        const opt = doc.createElement('option');
-        opt.value = widget.widgetId;
-        opt.textContent = widget.title;
-        if (activeWidgetId && widget.widgetId === activeWidgetId) {
-          opt.selected = true;
-        }
-        historySelect.appendChild(opt);
-      }
-      if (activeWidgetId && widgets.some((w) => w.widgetId === activeWidgetId)) {
-        historySelect.value = activeWidgetId;
-      }
-    },
+    setHistoryList: topbar.setHistoryList,
 
     setDockedState(nextDocked: boolean, title?: string) {
       if (title !== undefined) {
         currentTitle = title.trim() || currentTitle;
-        titleEl.textContent = currentTitle;
+        topbar.setTitle(currentTitle);
       }
       dockedText.textContent = `「${currentTitle}」已在侧栏打开`;
       docked = nextDocked;
 
       if (docked) {
         viewer.setAttribute('data-docked', 'true');
-        viewer.removeAttribute('data-confirm-open');
         setSourceVisible(false);
-        topbar.hidden = true;
-        errorSlot.hidden = true;
+        topbar.el.hidden = true;
+        errorBanner.el.hidden = true;
         frameHost.hidden = true;
-        confirmOverlay.hidden = true;
-        activeConfirmCallbacks = null;
+        confirmOverlay.hide();
         dockedBanner.hidden = false;
       } else {
         viewer.removeAttribute('data-docked');
         dockedBanner.hidden = true;
-        topbar.hidden = false;
+        topbar.el.hidden = false;
         frameHost.hidden = false;
-        errorSlot.hidden = !hasError;
+        errorBanner.syncDocked(false);
       }
     },
 
-    showDockConfirmDialog(callbacks: DockConfirmCallbacks) {
-      activeConfirmCallbacks = callbacks;
-      confirmOverlay.hidden = false;
-      viewer.setAttribute('data-confirm-open', 'true');
-    },
-
-    hideDockConfirmDialog() {
-      activeConfirmCallbacks = null;
-      confirmOverlay.hidden = true;
-      viewer.removeAttribute('data-confirm-open');
-    },
+    showDockConfirmDialog: confirmOverlay.show,
+    hideDockConfirmDialog: confirmOverlay.hide,
 
     dispose() {
-      if (noticeTimer !== null) {
-        clearTimeout(noticeTimer);
-        noticeTimer = null;
-      }
-      if (copyFeedbackTimer !== null) {
-        clearTimeout(copyFeedbackTimer);
-        copyFeedbackTimer = null;
-      }
-      activeConfirmCallbacks = null;
+      topbar.dispose();
+      confirmOverlay.hide();
     },
   };
 }

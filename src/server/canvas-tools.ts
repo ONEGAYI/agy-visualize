@@ -3,6 +3,7 @@ import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { WidgetStore } from './storage.js';
+import { errorToolResult } from './tool-result.js';
 import type { WidgetHandle, WidgetSummary } from './types.js';
 
 export const DEFAULT_CANVAS_PRESENCE_TTL_MS = 3500;
@@ -169,18 +170,6 @@ export interface RegisterCanvasToolsOptions {
   presenceTracker: CanvasPresenceTracker;
 }
 
-function errorToolResult(message: string) {
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: 'text' as const,
-        text: message,
-      },
-    ],
-  };
-}
-
 function sortByLastAccessedDesc(widgets: WidgetSummary[]): WidgetSummary[] {
   return [...widgets].sort((a, b) => {
     const ta = Date.parse(a.lastAccessedAt);
@@ -195,6 +184,31 @@ function sortByLastAccessedDesc(widgets: WidgetSummary[]): WidgetSummary[] {
 async function listRecentWidgets(store: WidgetStore, limit = DEFAULT_RECENT_WIDGETS_LIMIT): Promise<WidgetSummary[]> {
   const all = await store.listWidgets();
   return sortByLastAccessedDesc(all).slice(0, limit);
+}
+
+async function buildCanvasOpenResult(
+  store: WidgetStore,
+  presenceTracker: CanvasPresenceTracker,
+  handle: WidgetHandle,
+  summaryPrefix: string,
+) {
+  presenceTracker.markOpenedInCanvas(handle.widgetId, true);
+  const recentWidgets = await listRecentWidgets(store);
+  const handleResult = {
+    ...handle,
+    isDefaultView: false,
+    recentWidgets,
+  };
+
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: `${summaryPrefix}「${handle.title}」（widgetId=${handle.widgetId}，${handle.byteLength} bytes）。`,
+      },
+    ],
+    structuredContent: handleResult as unknown as Record<string, unknown>,
+  };
 }
 
 /**
@@ -258,23 +272,7 @@ export function registerCanvasTools(
             description: description?.trim() ? description.trim() : undefined,
             initialState,
           });
-          presenceTracker.markOpenedInCanvas(saved.widgetId, true);
-          const recentWidgets = await listRecentWidgets(store);
-          const handleResult = {
-            ...saved,
-            isDefaultView: false,
-            recentWidgets,
-          };
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `已在侧栏画布渲染「${saved.title}」（widgetId=${saved.widgetId}，${saved.byteLength} bytes）。`,
-              },
-            ],
-            structuredContent: handleResult as unknown as Record<string, unknown>,
-          };
+          return buildCanvasOpenResult(store, presenceTracker, saved, '已在侧栏画布渲染');
         }
 
         if (widgetId !== undefined) {
@@ -286,23 +284,7 @@ export function registerCanvasTools(
             await store.saveState(widgetId, initialState);
             loaded.hasInitialState = true;
           }
-          presenceTracker.markOpenedInCanvas(loaded.widgetId, true);
-          const recentWidgets = await listRecentWidgets(store);
-          const handleResult = {
-            ...loaded,
-            isDefaultView: false,
-            recentWidgets,
-          };
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `已在侧栏画布打开「${loaded.title}」（widgetId=${loaded.widgetId}，${loaded.byteLength} bytes）。`,
-              },
-            ],
-            structuredContent: handleResult as unknown as Record<string, unknown>,
-          };
+          return buildCanvasOpenResult(store, presenceTracker, loaded, '已在侧栏画布打开');
         }
 
         // 空参 {}：优先消费 pendingDockWidgetId（零模型消耗手动预设路径）
@@ -310,22 +292,12 @@ export function registerCanvasTools(
         if (pendingDockId) {
           const docked = await store.getWidgetHandle(pendingDockId, 'canvas', normalizedTitle);
           if (docked) {
-            presenceTracker.markOpenedInCanvas(docked.widgetId, true);
-            const recentWidgets = await listRecentWidgets(store);
-            const handleResult = {
-              ...docked,
-              isDefaultView: false,
-              recentWidgets,
-            };
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: `已在侧栏画布打开预设 Widget「${docked.title}」（widgetId=${docked.widgetId}，${docked.byteLength} bytes）。`,
-                },
-              ],
-              structuredContent: handleResult as unknown as Record<string, unknown>,
-            };
+            return buildCanvasOpenResult(
+              store,
+              presenceTracker,
+              docked,
+              '已在侧栏画布打开预设 Widget',
+            );
           }
         }
 
@@ -339,22 +311,12 @@ export function registerCanvasTools(
             normalizedTitle,
           );
           if (latestHandle) {
-            presenceTracker.markOpenedInCanvas(latestHandle.widgetId, true);
-            const refreshedRecent = await listRecentWidgets(store);
-            const handleResult = {
-              ...latestHandle,
-              isDefaultView: false,
-              recentWidgets: refreshedRecent,
-            };
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: `已在侧栏画布打开最近 Widget「${latestHandle.title}」（widgetId=${latestHandle.widgetId}，${latestHandle.byteLength} bytes）。`,
-                },
-              ],
-              structuredContent: handleResult as unknown as Record<string, unknown>,
-            };
+            return buildCanvasOpenResult(
+              store,
+              presenceTracker,
+              latestHandle,
+              '已在侧栏画布打开最近 Widget',
+            );
           }
         }
 

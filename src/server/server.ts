@@ -12,6 +12,7 @@ import { CanvasPresenceTracker, registerCanvasTools } from './canvas-tools.js';
 import { readSafeWidgetFile } from './file-reader.js';
 import { registerStateTools } from './state-tools.js';
 import { WidgetStore } from './storage.js';
+import { errorToolResult } from './tool-result.js';
 import { INLINE_MAX_HEIGHT, INLINE_MIN_HEIGHT } from './types.js';
 
 export const VIEWER_RESOURCE_URI = 'ui://agy-visualize/viewer.html';
@@ -52,18 +53,6 @@ function resolveViewerHtmlPath(configuredPath?: string): string {
     return path.resolve(envPath);
   }
   return configuredPath ? path.resolve(configuredPath) : getDefaultViewerHtmlPath();
-}
-
-function errorToolResult(message: string) {
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: 'text' as const,
-        text: message,
-      },
-    ],
-  };
 }
 
 async function resolveWidgetSource(html?: string, filePath?: string): Promise<string> {

@@ -1,3 +1,5 @@
+import { stripLeadingXmlProlog } from './utils.js';
+
 export interface NormalizeHtmlOptions {
   frameId?: string;
 }
@@ -187,10 +189,6 @@ interface ParsedSourceParts {
   headExtraHtml: string;
   bodyInnerHtml: string;
   isStandaloneSvg: boolean;
-}
-
-function stripLeadingXmlProlog(source: string): string {
-  return source.replace(/^\s*<\?xml\b[^>]*\?>\s*/i, '');
 }
 
 function parseWithDomParser(source: string): ParsedSourceParts {

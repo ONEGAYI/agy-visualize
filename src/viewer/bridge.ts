@@ -6,6 +6,7 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import { MAX_WIDGET_STATE_BYTES, type WidgetSurface } from '../server/types.js';
 import type { ThemeController } from './theme.js';
+import { extractTextFromContent } from './utils.js';
 
 export interface AgyVizCapabilities {
   sendPrompt: boolean;
@@ -49,14 +50,14 @@ export interface OpenFileActionResult extends BridgeActionResult {
 
 export interface AgyVizBridgeContext {
   app: App;
-  widgetId: string;
+  widgetId: string | null;
   surface: WidgetSurface;
   initialState?: unknown;
   themeController: ThemeController;
 }
 
 export interface AgyVizBridgeMetaPatch {
-  widgetId?: string;
+  widgetId?: string | null;
   surface?: WidgetSurface;
   initialState?: unknown;
 }
@@ -99,22 +100,6 @@ function isMethodNotFoundError(err: unknown): boolean {
   }
   const msg = formatError(err);
   return msg.includes('-32601') || /method not found/i.test(msg);
-}
-
-function extractToolErrorText(content: unknown): string | null {
-  if (!Array.isArray(content)) return null;
-  const parts: string[] = [];
-  for (const item of content) {
-    if (
-      item &&
-      typeof item === 'object' &&
-      (item as { type?: unknown }).type === 'text' &&
-      typeof (item as { text?: unknown }).text === 'string'
-    ) {
-      parts.push((item as { text: string }).text);
-    }
-  }
-  return parts.length > 0 ? parts.join('\n') : null;
 }
 
 function utf8ByteLength(text: string): number {
@@ -240,7 +225,7 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeContro
 
   const bridge: AgyVizBridge = {
     get widgetId() {
-      return widgetId;
+      return widgetId ?? 'pending';
     },
     get surface() {
       return surface;
@@ -328,7 +313,7 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeContro
           reason: '当前宿主不支持调用服务端工具（缺少 serverTools 能力）。',
         };
       }
-      if (!widgetId || widgetId === 'pending') {
+      if (!widgetId) {
         return {
           ok: false,
           reason: 'Widget 尚未获得持久化 widgetId，暂时无法保存状态。',
@@ -362,7 +347,7 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeContro
         if (res.isError) {
           return {
             ok: false,
-            reason: extractToolErrorText(res.content) ?? '保存 Widget 状态失败。',
+            reason: extractTextFromContent(res.content) ?? '保存 Widget 状态失败。',
           };
         }
 
@@ -399,7 +384,7 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeContro
           reason: '当前宿主不支持调用服务端工具（缺少 serverTools 能力）。',
         };
       }
-      if (!widgetId || widgetId === 'pending') {
+      if (!widgetId) {
         return {
           ok: false,
           found: false,
@@ -420,7 +405,7 @@ export function createAgyVizBridge(ctx: AgyVizBridgeContext): AgyVizBridgeContro
             found: false,
             state: null,
             stateByteLength: 0,
-            reason: extractToolErrorText(res.content) ?? '读取 Widget 状态失败。',
+            reason: extractTextFromContent(res.content) ?? '读取 Widget 状态失败。',
           };
         }
 

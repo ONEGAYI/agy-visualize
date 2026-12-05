@@ -379,7 +379,7 @@ export function createInlineDockController(
   const requestOpenInCanvas = async (): Promise<void> => {
     if (destroyed) return;
     const { widgetId, title } = options.getWidgetMeta();
-    if (!widgetId || widgetId === 'pending') {
+    if (!widgetId) {
       options.onNotice('Widget 尚未保存完成，请稍后再试');
       return;
     }

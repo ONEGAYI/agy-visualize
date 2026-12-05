@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createVisualizeServer } from '../src/server/server.js';
 import type { AgyVizBridge } from '../src/viewer/bridge.js';
 import { createViewerChrome } from '../src/viewer/chrome.js';
+import { exportWidgetHtml } from '../src/viewer/export-html.js';
 import { createViewerApp, type ViewerCanvasSyncOptions, type ViewerController } from '../src/viewer/main.js';
 import { createThemeController } from '../src/viewer/theme.js';
 
@@ -712,6 +713,311 @@ describe('Code Review 回归测试（Bug 1–5、Spec 遗漏与术语规范）',
       await slowViewer.close();
       await mcpClient.close();
       await server.close();
+    }
+  });
+
+  it('R2-Bug 1：确认浮层主按钮使用高对比度 --primary / --primary-foreground 变量，浅色/暗色主题均清晰可读', () => {
+    const lightTheme = createThemeController('light');
+    lightTheme.updateFromHostContext({ theme: 'light' });
+    const lightVars = lightTheme.getState().variables;
+    expect(lightVars['--primary']).toBe('#2563eb');
+    expect(lightVars['--primary-foreground']).toBe('#ffffff');
+
+    const darkTheme = createThemeController('dark');
+    darkTheme.updateFromHostContext({ theme: 'dark' });
+    const darkVars = darkTheme.getState().variables;
+    expect(darkVars['--primary']).toBe('#60a5fa');
+    expect(darkVars['--primary-foreground']).toBe('#0f172a');
+
+    const chromeRoot = document.createElement('div');
+    document.body.appendChild(chromeRoot);
+    const chrome = createViewerChrome(chromeRoot, { title: '主按钮对比度校验', surface: 'inline' });
+    try {
+      const styleText = document.getElementById('agy-viz-chrome-styles')?.textContent ?? '';
+      const primaryRuleMatch = styleText.match(/\.agy-viz-btn-primary\s*\{([^}]*)\}/);
+      expect(primaryRuleMatch).not.toBeNull();
+      const primaryRule = primaryRuleMatch![1] ?? '';
+
+      // 严禁继续使用极浅半透明 --color-background-info 作为主按钮背景
+      expect(primaryRule).not.toContain('--color-background-info');
+      expect(primaryRule).toMatch(/background\s*:\s*var\(--primary\s*,/);
+      expect(primaryRule).toMatch(/color\s*:\s*var\(--primary-foreground\s*,/);
+      expect(primaryRule).toMatch(/border-color\s*:\s*var\(--primary\s*,/);
+    } finally {
+      chrome.dispose();
+      chromeRoot.remove();
+    }
+  });
+
+  it('R2-Bug 2：无 initialState 但调用过 saveState 的 Widget，在权威重挂时仍完整恢复持久化状态并更新元数据', async () => {
+    const server = createVisualizeServer({ dataDir });
+    const mcpClient = new Client({ name: 'review-r2-bug2', version: '0.1.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    const viewer = await mountTestViewer(mcpClient, {
+      displayMode: 'inline',
+      canvasSyncOptions: { heartbeatIntervalMs: 5000 },
+    });
+
+    try {
+      const htmlV1 = `<!doctype html><html><body><div id="v1"></div><script>
+        document.getElementById('v1').textContent = String(window.agyViz.initialState);
+      </script></body></html>`;
+
+      // 1. 首次创建时不传 initialState（hasInitialState 初始为 false）
+      const renderRes = await mcpClient.callTool({
+        name: 'render_inline_widget',
+        arguments: {
+          title: '无初始状态持久化卡片',
+          html: htmlV1,
+        },
+      });
+      const widgetId = (renderRes.structuredContent as { widgetId: string }).widgetId;
+      expect((renderRes.structuredContent as { hasInitialState: boolean }).hasInitialState).toBe(false);
+
+      await viewer.hostBridge.sendToolInput({
+        arguments: { title: '无初始状态持久化卡片', html: htmlV1 },
+      });
+      await viewer.hostBridge.sendToolResult(renderRes as Parameters<AppBridge['sendToolResult']>[0]);
+      await waitForCondition(() => {
+        const f = viewer.root.querySelector('iframe');
+        return f?.contentDocument?.getElementById('v1')?.textContent === 'undefined';
+      });
+
+      // 2. 通过 window.agyViz.saveState() 保存交互状态
+      const bridge1 = (
+        viewer.root.querySelector('iframe')?.contentWindow as unknown as { agyViz: AgyVizBridge }
+      ).agyViz;
+      const saveRes = await bridge1.saveState({ savedStep: 77, note: 'user-edited' });
+      expect(saveRes).toMatchObject({ ok: true, widgetId });
+
+      // 验证服务端记录元数据已同步更新（open_sidepane_canvas 重挂时 hasInitialState 一致）
+      const htmlV2 = `<!doctype html><html><body><div id="v2"></div><script>
+        window.__remountState = window.agyViz.initialState;
+        document.getElementById('v2').textContent =
+          window.agyViz.surface + ':' + JSON.stringify(window.agyViz.initialState);
+      </script></body></html>`;
+      const canvasRes = await mcpClient.callTool({
+        name: 'open_sidepane_canvas',
+        arguments: {
+          widgetId,
+          title: '侧栏重挂恢复状态',
+          html: htmlV2,
+        },
+      });
+      expect(canvasRes.structuredContent).toMatchObject({
+        widgetId,
+        surface: 'canvas',
+        hasInitialState: true,
+      });
+
+      // 3a. 模拟 ontoolinput 尚未携带 widgetId（或权威 surface/widgetId 变化触发权威重挂）
+      await viewer.hostBridge.sendToolInput({
+        arguments: {
+          title: '侧栏重挂恢复状态',
+          html: htmlV2,
+        },
+      });
+      // 同时验证即使 structuredContent 未标注 hasInitialState: true，权威重挂仍主动拉取持久化状态
+      const resWithoutFlag = {
+        ...canvasRes,
+        structuredContent: {
+          ...(canvasRes.structuredContent as Record<string, unknown>),
+          hasInitialState: false,
+        },
+      };
+      await viewer.hostBridge.sendToolResult(
+        resWithoutFlag as Parameters<AppBridge['sendToolResult']>[0],
+      );
+
+      await waitForCondition(() => {
+        const f = viewer.root.querySelector('iframe');
+        const txt = f?.contentDocument?.getElementById('v2')?.textContent ?? '';
+        return txt.startsWith('canvas:');
+      });
+
+      const frameWinV2 = viewer.root.querySelector('iframe')?.contentWindow as unknown as {
+        agyViz?: AgyVizBridge;
+        __remountState?: unknown;
+      };
+      expect(frameWinV2.__remountState).toEqual({ savedStep: 77, note: 'user-edited' });
+      expect(frameWinV2.agyViz?.initialState).toEqual({ savedStep: 77, note: 'user-edited' });
+
+      // 3b. 另设另一张无初始状态但 saveState 过的卡片，在 pendingInputMount 尚未结束时立即收到 ontoolresult 触发重挂，仍完整恢复
+      const seed2Res = await mcpClient.callTool({
+        name: 'render_inline_widget',
+        arguments: { title: '竞态重挂卡片', html: '<div>seed2</div>' },
+      });
+      const widgetId2 = (seed2Res.structuredContent as { widgetId: string }).widgetId;
+      await mcpClient.callTool({
+        name: 'app_save_state',
+        arguments: { widgetId: widgetId2, state: { step: 88, source: 'pending-remount' } },
+      });
+
+      const htmlV3 = `<!doctype html><html><body><div id="v3"></div><script>
+        window.__runsV3 = (window.__runsV3 || 0) + 1;
+        document.getElementById('v3').textContent =
+          window.agyViz.surface + ':' + window.__runsV3 + ':' + JSON.stringify(window.agyViz.initialState);
+      </script></body></html>`;
+      const canvas2Res = await mcpClient.callTool({
+        name: 'open_sidepane_canvas',
+        arguments: { widgetId: widgetId2, title: '竞态侧栏重挂', html: htmlV3 },
+      });
+
+      // 新建 inline Viewer 模拟在 pendingInputMount 未完成时收到权威 canvas result
+      const viewer2 = await mountTestViewer(mcpClient, {
+        displayMode: 'inline',
+        canvasSyncOptions: { heartbeatIntervalMs: 5000 },
+      });
+      try {
+        await viewer2.hostBridge.sendToolInput({
+          arguments: { widgetId: widgetId2, title: '竞态侧栏重挂', html: htmlV3 },
+        });
+        await viewer2.hostBridge.sendToolResult(
+          canvas2Res as Parameters<AppBridge['sendToolResult']>[0],
+        );
+        await waitForCondition(() => {
+          const f = viewer2.root.querySelector('iframe');
+          const txt = f?.contentDocument?.getElementById('v3')?.textContent ?? '';
+          return txt.includes('pending-remount');
+        });
+        const frameV3 = viewer2.root.querySelector('iframe') as HTMLIFrameElement;
+        expect(frameV3.contentDocument?.getElementById('v3')?.textContent).toBe(
+          'canvas:1:{"step":88,"source":"pending-remount"}',
+        );
+      } finally {
+        await viewer2.close();
+      }
+    } finally {
+      await viewer.close();
+      await mcpClient.close();
+      await server.close();
+    }
+  });
+
+  it('R2-Bug 3：ontoolresult({ isError: true }) 立即取消异步预挂载，防止错误横幅被晚到的 loadPersistedWidgetState 擦除', async () => {
+    const server = createVisualizeServer({ dataDir });
+    const mcpClient = new Client({ name: 'review-r2-bug3', version: '0.1.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    const viewer = await mountTestViewer(mcpClient, {
+      displayMode: 'inline',
+    });
+
+    try {
+      const seedRes = await mcpClient.callTool({
+        name: 'render_inline_widget',
+        arguments: {
+          title: '已有卡片',
+          html: '<div id="seed">SEED</div>',
+          initialState: { count: 1 },
+        },
+      });
+      const widgetId = (seedRes.structuredContent as { widgetId: string }).widgetId;
+
+      let releaseLoadState!: () => void;
+      const loadStateBlocked = new Promise<void>((resolve) => {
+        releaseLoadState = resolve;
+      });
+      let loadStateCalled = false;
+
+      const origCallTool = viewer.controller.app.callServerTool.bind(viewer.controller.app);
+      vi.spyOn(viewer.controller.app, 'callServerTool').mockImplementation(async (params) => {
+        if (params.name === 'app_load_state') {
+          loadStateCalled = true;
+          await loadStateBlocked;
+        }
+        return origCallTool(params);
+      });
+
+      // 1. ontoolinput 带已知 widgetId 与 html 触发异步预加载 app_load_state
+      await viewer.hostBridge.sendToolInput({
+        arguments: {
+          widgetId,
+          title: '即将失败的重渲染',
+          html: '<div id="ghost">GHOST_MOUNT_SHOULD_BE_CANCELLED</div>',
+        },
+      });
+      await waitForCondition(() => loadStateCalled);
+
+      // 2. 在 app_load_state 返回前，服务端先返回 isError: true
+      await viewer.hostBridge.sendToolResult({
+        isError: true,
+        content: [{ type: 'text', text: '服务端拒绝：模拟执行出错' }],
+      });
+      await waitForCondition(() => !viewer.controller.chrome.errorSlot.hidden);
+      expect(viewer.controller.chrome.errorSlot.textContent).toContain('服务端拒绝：模拟执行出错');
+
+      // 3. 此时异步 app_load_state 才迟到返回，绝不能触发 mountSource 清除错误横幅
+      releaseLoadState();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      expect(viewer.controller.chrome.errorSlot.hidden).toBe(false);
+      expect(viewer.controller.chrome.errorSlot.textContent).toContain('服务端拒绝：模拟执行出错');
+      const iframe = viewer.root.querySelector('iframe');
+      expect(iframe?.contentDocument?.getElementById('ghost') ?? null).toBeNull();
+    } finally {
+      await viewer.close();
+      await mcpClient.close();
+      await server.close();
+    }
+  });
+
+  it('R2-Bug 4：exportWidgetHtml 触发下载后延迟释放 Blob URL，避免同步 revokeObjectURL 竞态', async () => {
+    vi.useFakeTimers();
+    try {
+      const revokedUrls: string[] = [];
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+      const res = await exportWidgetHtml({
+        title: '延迟撤销测试',
+        rawHtml: '<div>EXPORT_BODY</div>',
+        theme: { theme: 'light', variables: {} },
+        urlApi: {
+          createObjectURL: () => 'blob:agy-viz-delayed-1',
+          revokeObjectURL: (url: string) => {
+            revokedUrls.push(url);
+          },
+        },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.method).toBe('download');
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      // 刚返回时绝不能同步撤销
+      expect(revokedUrls).toEqual([]);
+
+      // 推进至接近默认 1000ms 前仍未释放
+      vi.advanceTimersByTime(900);
+      expect(revokedUrls).toEqual([]);
+
+      // 到期后才释放
+      vi.advanceTimersByTime(100);
+      expect(revokedUrls).toEqual(['blob:agy-viz-delayed-1']);
+
+      // 验证支持通过 revokeDelayMs 注入自定义延迟
+      const customRevoked: string[] = [];
+      await exportWidgetHtml({
+        title: '自定义延时测试',
+        rawHtml: '<div>EXPORT_CUSTOM</div>',
+        theme: { theme: 'dark', variables: {} },
+        revokeDelayMs: 250,
+        urlApi: {
+          createObjectURL: () => 'blob:agy-viz-delayed-2',
+          revokeObjectURL: (url: string) => {
+            customRevoked.push(url);
+          },
+        },
+      });
+      expect(customRevoked).toEqual([]);
+      vi.advanceTimersByTime(249);
+      expect(customRevoked).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(customRevoked).toEqual(['blob:agy-viz-delayed-2']);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

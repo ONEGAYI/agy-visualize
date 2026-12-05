@@ -484,6 +484,7 @@ describe('T4 前端契约测试：双 Surface 工具栏、强制确认浮层、r
       title: 'Q4 营收/利润报表',
       rawHtml: '<div class="kpi">¥128万</div>',
       theme: themeState,
+      revokeDelayMs: 25,
       urlApi: {
         createObjectURL(blob: Blob) {
           createdBlobs.push(blob);
@@ -500,6 +501,8 @@ describe('T4 前端契约测试：双 Surface 工具栏、强制确认浮层、r
     expect(downloadRes.filename).toBe('Q4-营收-利润报表.html');
     expect(createdBlobs).toHaveLength(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokedUrls).toEqual([]);
+    await waitForCondition(() => revokedUrls.length === 1);
     expect(revokedUrls).toEqual(['blob:agy-viz-test-1']);
 
     // 2. 受限路径：createObjectURL 抛错 -> 降级剪贴板并给出明确反馈
