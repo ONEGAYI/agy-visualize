@@ -188,6 +188,18 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
   it('render_inline_widget 与 open_sidepane_canvas 返回轻量 Widget Handle 且严禁回传完整 HTML 原文', async () => {
     const pair = await createConnectedPair(dataDir);
     try {
+      // 空存储时调用空参 open_sidepane_canvas 返回默认欢迎态
+      const emptyResult = await pair.client.callTool({
+        name: 'open_sidepane_canvas',
+        arguments: {},
+      });
+      expect(emptyResult.isError).not.toBe(true);
+      expect(emptyResult.structuredContent).toMatchObject({
+        surface: 'canvas',
+        byteLength: 0,
+        isDefaultView: true,
+      });
+
       const sampleHtml = '<div id="box">UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654</div>';
       const result = await pair.client.callTool({
         name: 'render_inline_widget',
@@ -208,17 +220,6 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
       expect(structured.hasInitialState).toBe(false);
       expect(structured.html).toBeUndefined();
       expect(JSON.stringify(result)).not.toContain('UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654');
-
-      const emptyResult = await pair.client.callTool({
-        name: 'open_sidepane_canvas',
-        arguments: {},
-      });
-      expect(emptyResult.isError).not.toBe(true);
-      expect(emptyResult.structuredContent).toMatchObject({
-        surface: 'canvas',
-        byteLength: 0,
-        isDefaultView: true,
-      });
 
       const canvasHtml = '<section>CANVAS_SECRET_MARKER_12345</section>';
       const withArgs = await pair.client.callTool({

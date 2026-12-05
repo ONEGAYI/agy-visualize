@@ -72,6 +72,8 @@ describe('T2 契约测试：安全文件读取、原子存储、分块读取与 
       for (const tool of tools) {
         if (tool.name.startsWith('app_')) {
           expect(tool._meta).toMatchObject({ ui: { visibility: ['app'] } });
+          expect((tool._meta?.ui as Record<string, unknown> | undefined)?.resourceUri).toBeUndefined();
+          expect(tool._meta?.['com.google.antigravity/ui']).toBeUndefined();
         }
       }
 
