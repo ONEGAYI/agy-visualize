@@ -134,7 +134,13 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
       _meta: {
         ui: {
           resourceUri: VIEWER_RESOURCE_URI,
+          visibility: ['model', 'app'],
         },
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
       },
     },
     async ({ title, html, probe }) => {
@@ -177,10 +183,15 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
       _meta: {
         ui: {
           resourceUri: VIEWER_RESOURCE_URI,
+          visibility: ['model', 'app'],
         },
         'com.google.antigravity/ui': {
           entrypoints: [{ type: 'aux_pane', title: 'Visualize' }],
         },
+      },
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: false,
       },
     },
     async ({ title, html, probe }) => {

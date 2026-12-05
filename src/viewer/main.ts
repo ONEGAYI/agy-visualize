@@ -34,7 +34,16 @@ interface ViewerState {
   reportSaveStatus: string;
 }
 
-const appShell = document.getElementById('app-shell') as HTMLDivElement;
+function getAppShell(): HTMLDivElement {
+  const el = document.getElementById('app-shell');
+  if (!el) {
+    const created = document.createElement('div');
+    created.id = 'app-shell';
+    document.body.appendChild(created);
+    return created;
+  }
+  return el as HTMLDivElement;
+}
 
 const state: ViewerState = {
   connected: false,
@@ -83,7 +92,7 @@ function renderDefaultCanvas(): void {
   const theme = ctx?.theme ?? 'unknown';
   const displayMode = ctx?.displayMode ?? 'unknown';
 
-  appShell.innerHTML = `
+  getAppShell().innerHTML = `
     <div class="default-canvas">
       <div class="header-row">
         <h1 class="title">${escapeHtml(state.title || 'Visualize 画布')}</h1>
@@ -104,6 +113,7 @@ function renderWidgetHtml(html: string): void {
     return;
   }
   state.lastRenderedHtml = html;
+  const appShell = getAppShell();
   appShell.innerHTML = '';
   const stage = document.createElement('div');
   stage.id = 'widget-stage';
@@ -139,7 +149,7 @@ function renderProbeReport(report: RuntimeProbeReport, saveStatus: string, isSav
       ? 'badge-ok'
       : 'badge-warn';
 
-  appShell.innerHTML = `
+  getAppShell().innerHTML = `
     <div class="probe-card">
       <div class="header-row">
         <h1 class="title">AGY 运行时探针 · ${escapeHtml(state.title)}</h1>
@@ -346,9 +356,18 @@ async function bootstrap(): Promise<void> {
       scheduleProbeIfReady(state.toolResultReceived);
     } else if (state.toolResultReceived && (!state.html || state.isDefaultView)) {
       renderDefaultCanvas();
+    } else {
+      // 兜底：若由 aux_pane 入口拉起且宿主未立即派发 tool-result，短延迟后自动呈现默认画布并上报诊断
+      window.setTimeout(() => {
+        if (!state.toolResultReceived && !state.probeRequested && !state.html) {
+          state.surface = 'canvas';
+          renderDefaultCanvas();
+          void executeAndReportProbe();
+        }
+      }, 300);
     }
   } catch (err) {
-    appShell.innerHTML = `
+    getAppShell().innerHTML = `
       <div class="status-card">
         <div class="header-row">
           <h1 class="title">AGY Visualize</h1>
@@ -360,4 +379,10 @@ async function bootstrap(): Promise<void> {
   }
 }
 
-void bootstrap();
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', () => {
+    void bootstrap();
+  });
+} else {
+  void bootstrap();
+}
