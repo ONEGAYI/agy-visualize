@@ -8,7 +8,7 @@ status: accepted
 
 经 T1 真实 AGY 运行时探针验证，AGY 宿主允许嵌套 `<iframe srcdoc>`（4ms）但禁止 `eval`/`new Function`（`script-src 'unsafe-inline'` + 4 个 CDN 白名单）、不派发 `ontoolinputpartial`、允许 `Blob` URL，且折叠侧栏时会暂停 `requestAnimationFrame`。因此 Viewer 采用：
 - **外层固定边框与顶栏 + 同源 `<iframe srcdoc>` 渲染区**：每次切换或重绘重建干净的同源 `srcdoc` iframe，100% 隔离 Widget 的 CSS/JS 全局域与定时器，同时直接共享父级预加载的离线核心库（Tailwind 运行时、Chart.js、Mermaid、Lucide、KaTeX，均须零 `unsafe-eval`）与 `window.agyViz` Bridge。
-- **双路径侧栏联动与 rAF 门控心跳**：Inline 顶栏提供「在侧栏打开」，侧栏已可见时零 AI 轮次直接切换，未开时通过 `app.sendMessage` 触发 AI 调用 `open_sidepane_canvas(widgetId)` 自动弹开侧栏，Inline 随即将内容收起为单行「已在侧栏打开」提示；侧栏以 1Hz `rAF` 门控心跳向服务端上报可见态，一旦折叠、关闭或切换至其他 Widget，对应 Inline 自动恢复完整显示。
+- **双路径侧栏联动、强制确认弹窗与 rAF 门控心跳**：Inline 顶栏提供「在侧栏打开」，侧栏已可见时零 AI 轮次直接切换；侧栏未开/折叠时**严禁静默调用 `app.sendMessage`**，须先在卡片内弹出自绘确认浮层明确告知将消耗一次模型调用（提供「确认发送并打开侧栏」「仅预设目标，手动从插件菜单打开（零消耗）」「取消」三项），用户确认后才发消息触发 AI 调用 `open_sidepane_canvas(widgetId)` 自动弹开侧栏，Inline 随即将内容收起为单行「已在侧栏打开」提示；侧栏以 1Hz `rAF` 门控心跳向服务端上报可见态，一旦折叠、关闭或切换至其他 Widget，对应 Inline 自动恢复完整显示。
 
 ## Considered Options
 
