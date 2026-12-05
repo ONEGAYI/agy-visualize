@@ -1,0 +1,16 @@
+{
+  "name": "agy-visualize",
+  "displayName": "AGY Visualize",
+  "version": "0.1.0",
+  "description": "基于 SEP-1865 MCP Apps 的 Antigravity 可视化插件：在对话内联卡片与侧栏画布中直接渲染交互式 HTML/SVG 图表与界面。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "SUIAN"
+  },
+  "repository": "https://github.com/ONEGAYI/agy-visualize",
+  "suggestedPrompts": [
+    "帮我画一张交互式架构图，并在对话里直接展示",
+    "把这组数据做成可筛选的对比柱状图和趋势折线图",
+    "在侧栏画布打开一个可交互的算法过程可视化演示"
+  ]
+}
