@@ -1,8 +1,19 @@
 import { App, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { INLINE_MAX_HEIGHT, type WidgetChunk, type WidgetSurface } from '../server/types.js';
+import {
+  INLINE_MAX_HEIGHT,
+  type WidgetChunk,
+  type WidgetSummary,
+  type WidgetSurface,
+} from '../server/types.js';
 import { attachBridgeToFrame, createBridgePlaceholder, type AgyVizBridge } from './bridge.js';
+import {
+  createCanvasHeartbeatController,
+  createInlineDockController,
+  type CallServerToolFn,
+} from './canvas-sync.js';
 import { createViewerChrome, type ViewerChrome } from './chrome.js';
+import { copyTextToClipboard, exportWidgetHtml } from './export-html.js';
 import { mountWidgetFrame, type MountedWidgetFrame } from './sandbox-frame.js';
 import { createThemeController, type ThemeController } from './theme.js';
 
@@ -15,6 +26,7 @@ interface ToolHandlePayload {
   maxHeight?: number;
   hasInitialState?: boolean;
   isDefaultView?: boolean;
+  recentWidgets?: WidgetSummary[];
 }
 
 interface ToolInputArgs {
@@ -27,10 +39,18 @@ interface ToolInputArgs {
   maxHeight?: unknown;
 }
 
+export interface ViewerCanvasSyncOptions {
+  heartbeatIntervalMs?: number;
+  heartbeatRafTimeoutMs?: number;
+  pollIntervalMs?: number;
+  gracePeriodMs?: number;
+}
+
 export interface CreateViewerAppOptions {
   root?: HTMLElement;
   transport?: Transport;
   autoResize?: boolean;
+  canvasSyncOptions?: ViewerCanvasSyncOptions;
 }
 
 export interface ViewerController {
@@ -103,10 +123,132 @@ export async function createViewerApp(
   let currentDescription: string | undefined;
   let currentMaxHeight = INLINE_MAX_HEIGHT;
   let currentInitialState: Record<string, unknown> | undefined;
+  let currentRawHtml: string | null = null;
+  let lastInlineHeight = 240;
   let currentFrame: MountedWidgetFrame | null = null;
   let currentBridge: AgyVizBridge | null = null;
   let renderedFromCurrentToolInput = false;
   let renderEpoch = 0;
+
+  const callServerTool: CallServerToolFn = async (params) => {
+    const res = await app.callServerTool(params);
+    return {
+      isError: res.isError,
+      structuredContent: res.structuredContent as Record<string, unknown> | undefined,
+      content: res.content,
+    };
+  };
+
+  const refreshHistoryList = async (): Promise<void> => {
+    if (!connected || currentSurface !== 'canvas') return;
+    try {
+      const res = await callServerTool({
+        name: 'app_list_widgets',
+        arguments: { limit: 20 },
+      });
+      if (res.isError) return;
+      const payload = (res.structuredContent ?? {}) as { widgets?: WidgetSummary[] };
+      if (Array.isArray(payload.widgets)) {
+        chrome.setHistoryList(
+          payload.widgets,
+          currentWidgetId !== 'pending' ? currentWidgetId : null,
+        );
+      }
+    } catch {
+      // 忽略拉取历史列表失败
+    }
+  };
+
+  const canvasHeartbeat = createCanvasHeartbeatController({
+    callServerTool,
+    getActiveWidgetId: () =>
+      currentSurface === 'canvas' && currentWidgetId !== 'pending' && currentRawHtml !== null
+        ? currentWidgetId
+        : null,
+    onDockRequest: async (targetWidgetId) => {
+      if (currentSurface !== 'canvas' || targetWidgetId === currentWidgetId) return;
+      currentWidgetId = targetWidgetId;
+      const epoch = ++renderEpoch;
+      await fetchAndRenderWidget(targetWidgetId, epoch);
+      void refreshHistoryList();
+      canvasHeartbeat.probeNow();
+    },
+    intervalMs: options.canvasSyncOptions?.heartbeatIntervalMs,
+    rafTimeoutMs: options.canvasSyncOptions?.heartbeatRafTimeoutMs,
+  });
+
+  const inlineDockController = createInlineDockController({
+    callServerTool,
+    sendHostMessage: async (text) => {
+      try {
+        const res = await app.sendMessage({
+          role: 'user',
+          content: [{ type: 'text', text }],
+        });
+        if (res?.isError) {
+          return { ok: false, error: '宿主拒绝发送消息' };
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    getWidgetMeta: () => ({
+      widgetId: currentWidgetId !== 'pending' ? currentWidgetId : null,
+      title: currentTitle,
+    }),
+    showConfirmDialog: (callbacks) => chrome.showDockConfirmDialog(callbacks),
+    hideConfirmDialog: () => chrome.hideDockConfirmDialog(),
+    onDockedChange: (docked) => {
+      chrome.setDockedState(docked, currentTitle);
+      if (connected && currentSurface === 'inline') {
+        const nextHeight = docked ? 48 : lastInlineHeight;
+        void app.sendSizeChanged({ height: nextHeight }).catch(() => undefined);
+      }
+    },
+    onNotice: (message) => chrome.showNotice(message),
+    pollIntervalMs: options.canvasSyncOptions?.pollIntervalMs,
+    gracePeriodMs: options.canvasSyncOptions?.gracePeriodMs,
+  });
+
+  const syncSurfaceRuntime = (): void => {
+    if (currentSurface === 'canvas') {
+      inlineDockController.restoreInline();
+      if (connected) {
+        canvasHeartbeat.start();
+      }
+    } else {
+      canvasHeartbeat.stop({ sendOffline: false });
+    }
+  };
+
+  chrome.setActionHandlers({
+    onOpenInCanvas: () => inlineDockController.requestOpenInCanvas(),
+    onRestoreInline: () => inlineDockController.restoreInline(),
+    onCopySource: async () => {
+      if (!currentRawHtml) return false;
+      return copyTextToClipboard(currentRawHtml);
+    },
+    onExportHtml: async () => {
+      if (!currentRawHtml) return;
+      const result = await exportWidgetHtml({
+        title: currentTitle,
+        rawHtml: currentRawHtml,
+        theme: themeController.getState(),
+      });
+      chrome.showNotice(result.feedback);
+    },
+    onSelectHistoryWidget: async (widgetId) => {
+      if (!widgetId || widgetId === currentWidgetId) return;
+      currentSurface = 'canvas';
+      currentWidgetId = widgetId;
+      const epoch = ++renderEpoch;
+      await fetchAndRenderWidget(widgetId, epoch);
+      void refreshHistoryList();
+      canvasHeartbeat.probeNow();
+    },
+    onRefreshHistory: () => refreshHistoryList(),
+  });
 
   const unsubscribeTheme = themeController.subscribe(() => {
     currentFrame?.updateTheme();
@@ -116,10 +258,14 @@ export async function createViewerApp(
     renderEpoch += 1;
     currentFrame?.destroy();
     currentFrame = null;
+    currentRawHtml = null;
     chrome.clearError();
     chrome.setSurface('canvas');
     chrome.setTitle(currentTitle || 'Visualize 画布');
+    chrome.setSourceCode(null);
     chrome.setStatus('就绪');
+    syncSurfaceRuntime();
+    void refreshHistoryList();
 
     const ctx = app.getHostContext();
     const theme = ctx?.theme ?? themeController.getState().theme;
@@ -139,11 +285,15 @@ export async function createViewerApp(
   };
 
   const mountSource = (html: string): void => {
+    currentRawHtml = html;
     chrome.clearError();
     chrome.setStatus(null);
     chrome.setTitle(currentTitle);
     chrome.setSurface(currentSurface);
     chrome.setDescription(currentDescription);
+    chrome.setSourceCode(html);
+    chrome.setOverflowHint(false);
+    syncSurfaceRuntime();
 
     const bridge = createBridgePlaceholder({
       app,
@@ -172,12 +322,16 @@ export async function createViewerApp(
       onError: (err) => {
         chrome.showError(err);
       },
-      onHeightChange: (clampedHeight) => {
-        if (connected && currentSurface === 'inline') {
+      onHeightChange: (clampedHeight, info) => {
+        if (currentSurface === 'inline') {
+          chrome.setOverflowHint(info.overflowed || info.naturalHeight > INLINE_MAX_HEIGHT);
           const totalHeight = clampedHeight + chrome.getTopbarHeight();
-          void app.sendSizeChanged({ height: totalHeight }).catch(() => {
-            // 宿主未就绪或不支持时静默忽略
-          });
+          lastInlineHeight = totalHeight;
+          if (connected && !inlineDockController.isDocked()) {
+            void app.sendSizeChanged({ height: totalHeight }).catch(() => {
+              // 宿主未就绪或不支持时静默忽略
+            });
+          }
         }
       },
     });
@@ -245,7 +399,9 @@ export async function createViewerApp(
     const args = (params.arguments ?? {}) as ToolInputArgs;
     renderEpoch += 1;
     renderedFromCurrentToolInput = false;
+    inlineDockController.restoreInline();
     chrome.clearError();
+    chrome.setOverflowHint(false);
 
     if (typeof args.widgetId === 'string' && args.widgetId.trim()) {
       currentWidgetId = args.widgetId.trim();
@@ -316,6 +472,13 @@ export async function createViewerApp(
     chrome.setTitle(currentTitle);
     chrome.setSurface(currentSurface);
     chrome.setDescription(currentDescription);
+    if (Array.isArray(structured.recentWidgets)) {
+      chrome.setHistoryList(
+        structured.recentWidgets,
+        currentWidgetId !== 'pending' ? currentWidgetId : null,
+      );
+    }
+    syncSurfaceRuntime();
     currentBridge?.updateMeta?.({
       widgetId: currentWidgetId,
       surface: currentSurface,
@@ -329,12 +492,21 @@ export async function createViewerApp(
 
     if (wasRenderedFromInput && currentFrame) {
       chrome.setStatus(null);
+      if (currentSurface === 'canvas') {
+        void refreshHistoryList();
+        canvasHeartbeat.probeNow();
+      }
       return;
     }
 
     if (typeof structured.widgetId === 'string' && structured.widgetId.trim()) {
       const epoch = ++renderEpoch;
-      void fetchAndRenderWidget(structured.widgetId.trim(), epoch);
+      void fetchAndRenderWidget(structured.widgetId.trim(), epoch).then(() => {
+        if (currentSurface === 'canvas') {
+          void refreshHistoryList();
+          canvasHeartbeat.probeNow();
+        }
+      });
     } else if (currentSurface === 'canvas') {
       renderDefaultCanvas();
     }
@@ -354,6 +526,9 @@ export async function createViewerApp(
   };
 
   app.onteardown = async () => {
+    canvasHeartbeat.stop();
+    inlineDockController.destroy();
+    chrome.dispose();
     currentFrame?.destroy();
     currentFrame = null;
     unsubscribeTheme();
@@ -365,6 +540,8 @@ export async function createViewerApp(
     connected = true;
     chrome.setStatus(null);
     themeController.updateFromHostContext(app.getHostContext());
+    syncSurfaceRuntime();
+    void refreshHistoryList();
   } catch (err) {
     chrome.setStatus('宿主连接失败');
     chrome.showError({
@@ -381,6 +558,9 @@ export async function createViewerApp(
     getCurrentFrame: () => currentFrame,
     async destroy() {
       renderEpoch += 1;
+      canvasHeartbeat.stop();
+      inlineDockController.destroy();
+      chrome.dispose();
       unsubscribeTheme();
       currentFrame?.destroy();
       currentFrame = null;

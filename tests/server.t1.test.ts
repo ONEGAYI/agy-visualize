@@ -78,11 +78,26 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
       const { tools } = await pair.client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
 
-      expect([...byName.keys()].sort()).toEqual([
-        'app_get_widget',
-        'open_sidepane_canvas',
-        'render_inline_widget',
-      ]);
+      const toolNames = [...byName.keys()];
+      expect(toolNames).toEqual(
+        expect.arrayContaining(['app_get_widget', 'open_sidepane_canvas', 'render_inline_widget']),
+      );
+      const modelVisibleTools = tools
+        .filter((t) => {
+          const vis = (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility;
+          return !vis || vis.includes('model');
+        })
+        .map((t) => t.name)
+        .sort();
+      expect(modelVisibleTools).toEqual(['open_sidepane_canvas', 'render_inline_widget']);
+
+      for (const tool of tools) {
+        if (tool.name.startsWith('app_')) {
+          expect(tool._meta).toMatchObject({ ui: { visibility: ['app'] } });
+          expect((tool._meta?.ui as Record<string, unknown> | undefined)?.resourceUri).toBeUndefined();
+          expect(tool._meta?.['com.google.antigravity/ui']).toBeUndefined();
+        }
+      }
 
       const inlineTool = byName.get('render_inline_widget');
       expect(inlineTool?._meta).toMatchObject({
@@ -168,6 +183,18 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
   it('render_inline_widget 与 open_sidepane_canvas 返回轻量 Widget Handle 且严禁回传完整 HTML 原文', async () => {
     const pair = await createConnectedPair(dataDir);
     try {
+      // 空存储时调用空参 open_sidepane_canvas 返回默认欢迎态
+      const emptyResult = await pair.client.callTool({
+        name: 'open_sidepane_canvas',
+        arguments: {},
+      });
+      expect(emptyResult.isError).not.toBe(true);
+      expect(emptyResult.structuredContent).toMatchObject({
+        surface: 'canvas',
+        byteLength: 0,
+        isDefaultView: true,
+      });
+
       const sampleHtml = '<div id="box">UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654</div>';
       const result = await pair.client.callTool({
         name: 'render_inline_widget',
@@ -188,17 +215,6 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
       expect(structured.hasInitialState).toBe(false);
       expect(structured.html).toBeUndefined();
       expect(JSON.stringify(result)).not.toContain('UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654');
-
-      const emptyResult = await pair.client.callTool({
-        name: 'open_sidepane_canvas',
-        arguments: {},
-      });
-      expect(emptyResult.isError).not.toBe(true);
-      expect(emptyResult.structuredContent).toMatchObject({
-        surface: 'canvas',
-        byteLength: 0,
-        isDefaultView: true,
-      });
 
       const canvasHtml = '<section>CANVAS_SECRET_MARKER_12345</section>';
       const withArgs = await pair.client.callTool({
@@ -289,11 +305,18 @@ describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', (
     try {
       await stdioClient.connect(stdioTransport);
       const { tools } = await stdioClient.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual([
-        'app_get_widget',
-        'open_sidepane_canvas',
-        'render_inline_widget',
-      ]);
+      const listedNames = tools.map((t) => t.name);
+      expect(listedNames).toEqual(
+        expect.arrayContaining(['app_get_widget', 'open_sidepane_canvas', 'render_inline_widget']),
+      );
+      const modelVisibleNames = tools
+        .filter((t) => {
+          const vis = (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility;
+          return !vis || vis.includes('model');
+        })
+        .map((t) => t.name)
+        .sort();
+      expect(modelVisibleNames).toEqual(['open_sidepane_canvas', 'render_inline_widget']);
       const readRes = await stdioClient.readResource({ uri: VIEWER_RESOURCE_URI });
       expect((readRes.contents[0] as { text?: string }).text).toContain('<html');
     } finally {
