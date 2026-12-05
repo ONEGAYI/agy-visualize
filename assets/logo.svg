@@ -1,30 +1,58 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="AGY Visualize Logo">
   <defs>
-    <linearGradient id="agyv-frame" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="55%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#06B6D4"/>
+    <linearGradient id="agyv-bg" x1="16" y1="14" x2="112" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
     </linearGradient>
-    <linearGradient id="agyv-line" x1="32" y1="84" x2="96" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22D3EE"/>
-      <stop offset="100%" stop-color="#A855F7"/>
+    <linearGradient id="agyv-border" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <linearGradient id="agyv-bar-1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="agyv-bar-2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="agyv-bar-3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="agyv-trend" x1="28" y1="74" x2="98" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#C084FC"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
     </linearGradient>
   </defs>
-  <!-- 约 10% 留白的外框 (14..114) -->
-  <rect x="14" y="14" width="100" height="100" rx="22" fill="#0F172A" fill-opacity="0.9" stroke="url(#agyv-frame)" stroke-width="4.5"/>
-  <!-- 顶部轻提示点 -->
-  <circle cx="32" cy="31" r="3.5" fill="#F43F5E"/>
-  <circle cx="44" cy="31" r="3.5" fill="#F59E0B"/>
-  <circle cx="56" cy="31" r="3.5" fill="#10B981"/>
-  <line x1="22" y1="42" x2="106" y2="42" stroke="#475569" stroke-width="2" stroke-opacity="0.7"/>
-  <!-- 柱状图与折线组合 -->
-  <rect x="30" y="76" width="12" height="22" rx="3.5" fill="#38BDF8" fill-opacity="0.85"/>
-  <rect x="49" y="64" width="12" height="34" rx="3.5" fill="#6366F1" fill-opacity="0.9"/>
-  <rect x="68" y="70" width="12" height="28" rx="3.5" fill="#818CF8" fill-opacity="0.85"/>
-  <rect x="87" y="54" width="12" height="44" rx="3.5" fill="#2DD4BF" fill-opacity="0.9"/>
-  <path d="M36 69 L55 56 L74 62 L93 48" stroke="url(#agyv-line)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="36" cy="69" r="3.5" fill="#F8FAFC" stroke="#0EA5E9" stroke-width="2"/>
-  <circle cx="55" cy="56" r="3.5" fill="#F8FAFC" stroke="#6366F1" stroke-width="2"/>
-  <circle cx="74" cy="62" r="3.5" fill="#F8FAFC" stroke="#8B5CF6" stroke-width="2"/>
-  <circle cx="93" cy="48" r="3.5" fill="#F8FAFC" stroke="#14B8A6" stroke-width="2"/>
+
+  <!-- 128x128 透明画布，四周保留 ~10% 外边距 (13px) -->
+  <rect x="13" y="13" width="102" height="102" rx="22" fill="url(#agyv-bg)" stroke="url(#agyv-border)" stroke-width="4.5"/>
+  <!-- 极轻内高光边框，增强深色主题下边缘锐度 -->
+  <rect x="17.5" y="17.5" width="93" height="93" rx="18" stroke="#F8FAFC" stroke-opacity="0.12" stroke-width="1"/>
+
+  <!-- 顶部极简双 Surface 工具栏隐喻 -->
+  <circle cx="31" cy="30" r="3.2" fill="#FB7185"/>
+  <circle cx="42" cy="30" r="3.2" fill="#FBBF24"/>
+  <circle cx="53" cy="30" r="3.2" fill="#34D399"/>
+  <rect x="78" y="26.5" width="22" height="7" rx="3.5" fill="#38BDF8" fill-opacity="0.28" stroke="#38BDF8" stroke-opacity="0.7" stroke-width="1.2"/>
+  <line x1="22" y1="41" x2="106" y2="41" stroke="#94A3B8" stroke-opacity="0.3" stroke-width="1.5"/>
+
+  <!-- 背景辅助网格线 -->
+  <line x1="26" y1="98" x2="102" y2="98" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- 柱状几何图形 -->
+  <rect x="29" y="76" width="14" height="20" rx="4" fill="url(#agyv-bar-1)"/>
+  <rect x="49" y="64" width="14" height="32" rx="4" fill="url(#agyv-bar-2)"/>
+  <rect x="69" y="71" width="14" height="25" rx="4" fill="url(#agyv-bar-2)" fill-opacity="0.82"/>
+  <rect x="89" y="55" width="11" height="41" rx="4" fill="url(#agyv-bar-3)"/>
+
+  <!-- 折线趋势与高对比节点 -->
+  <path d="M36 68 L56 54 L76 61 L94.5 47" stroke="url(#agyv-trend)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="68" r="3.8" fill="#F8FAFC" stroke="#0EA5E9" stroke-width="2.2"/>
+  <circle cx="56" cy="54" r="3.8" fill="#F8FAFC" stroke="#6366F1" stroke-width="2.2"/>
+  <circle cx="76" cy="61" r="3.8" fill="#F8FAFC" stroke="#A855F7" stroke-width="2.2"/>
+  <circle cx="94.5" cy="47" r="3.8" fill="#F8FAFC" stroke="#14B8A6" stroke-width="2.2"/>
 </svg>

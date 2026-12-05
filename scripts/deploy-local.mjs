@@ -46,6 +46,8 @@ async function assertRequiredArtifacts() {
     path.join(REPO_ROOT, 'plugin.json'),
     path.join(REPO_ROOT, 'mcp_config.json'),
     path.join(REPO_ROOT, 'assets', 'logo.svg'),
+    path.join(REPO_ROOT, 'rules', 'AGENTS.md'),
+    path.join(REPO_ROOT, 'skills', 'visualize', 'SKILL.md'),
   ];
 
   const missing = [];
@@ -73,8 +75,8 @@ async function main() {
 
   await fs.mkdir(targetDir, { recursive: true });
 
-  const requiredEntries = ['plugin.json', 'mcp_config.json', 'dist', 'assets'];
-  const optionalEntries = ['rules', 'skills'];
+  const requiredEntries = ['plugin.json', 'mcp_config.json', 'dist', 'assets', 'rules', 'skills'];
+  const optionalEntries = ['README.md'];
   const copied = [];
 
   for (const entry of requiredEntries) {
