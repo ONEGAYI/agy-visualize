@@ -1,58 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="AGY Visualize Logo">
-  <defs>
-    <linearGradient id="agyv-bg" x1="16" y1="14" x2="112" y2="114" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1E293B"/>
-      <stop offset="100%" stop-color="#0F172A"/>
-    </linearGradient>
-    <linearGradient id="agyv-border" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="50%" stop-color="#818CF8"/>
-      <stop offset="100%" stop-color="#2DD4BF"/>
-    </linearGradient>
-    <linearGradient id="agyv-bar-1" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0284C7"/>
-    </linearGradient>
-    <linearGradient id="agyv-bar-2" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#818CF8"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
-    </linearGradient>
-    <linearGradient id="agyv-bar-3" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#0D9488"/>
-    </linearGradient>
-    <linearGradient id="agyv-trend" x1="28" y1="74" x2="98" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="55%" stop-color="#C084FC"/>
-      <stop offset="100%" stop-color="#2DD4BF"/>
-    </linearGradient>
-  </defs>
-
-  <!-- 128x128 透明画布，四周保留 ~10% 外边距 (13px) -->
-  <rect x="13" y="13" width="102" height="102" rx="22" fill="url(#agyv-bg)" stroke="url(#agyv-border)" stroke-width="4.5"/>
-  <!-- 极轻内高光边框，增强深色主题下边缘锐度 -->
-  <rect x="17.5" y="17.5" width="93" height="93" rx="18" stroke="#F8FAFC" stroke-opacity="0.12" stroke-width="1"/>
-
-  <!-- 顶部极简双 Surface 工具栏隐喻 -->
-  <circle cx="31" cy="30" r="3.2" fill="#FB7185"/>
-  <circle cx="42" cy="30" r="3.2" fill="#FBBF24"/>
-  <circle cx="53" cy="30" r="3.2" fill="#34D399"/>
-  <rect x="78" y="26.5" width="22" height="7" rx="3.5" fill="#38BDF8" fill-opacity="0.28" stroke="#38BDF8" stroke-opacity="0.7" stroke-width="1.2"/>
-  <line x1="22" y1="41" x2="106" y2="41" stroke="#94A3B8" stroke-opacity="0.3" stroke-width="1.5"/>
-
-  <!-- 背景辅助网格线 -->
-  <line x1="26" y1="98" x2="102" y2="98" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
-
-  <!-- 柱状几何图形 -->
-  <rect x="29" y="76" width="14" height="20" rx="4" fill="url(#agyv-bar-1)"/>
-  <rect x="49" y="64" width="14" height="32" rx="4" fill="url(#agyv-bar-2)"/>
-  <rect x="69" y="71" width="14" height="25" rx="4" fill="url(#agyv-bar-2)" fill-opacity="0.82"/>
-  <rect x="89" y="55" width="11" height="41" rx="4" fill="url(#agyv-bar-3)"/>
-
-  <!-- 折线趋势与高对比节点 -->
-  <path d="M36 68 L56 54 L76 61 L94.5 47" stroke="url(#agyv-trend)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="36" cy="68" r="3.8" fill="#F8FAFC" stroke="#0EA5E9" stroke-width="2.2"/>
-  <circle cx="56" cy="54" r="3.8" fill="#F8FAFC" stroke="#6366F1" stroke-width="2.2"/>
-  <circle cx="76" cy="61" r="3.8" fill="#F8FAFC" stroke="#A855F7" stroke-width="2.2"/>
-  <circle cx="94.5" cy="47" r="3.8" fill="#F8FAFC" stroke="#14B8A6" stroke-width="2.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="agy-visualize-logo-title">
+  <title id="agy-visualize-logo-title">AGY Visualize</title>
+  <path fill="#FFB547" d="M19.86 58.89A5.42 5.42 0 0 1 24.94 55.38L32.49 55.38A4.34 4.34 0 0 1 36.55 61.24L24.97 92.05A5.42 5.42 0 0 1 19.89 95.57L12.34 95.57A4.34 4.34 0 0 1 8.28 89.70Z"/>
+  <circle cx="26.31" cy="64.43" r="2.87" fill="#FFFFFF"/>
+  <path fill="#4C7DFF" d="M49.07 36.61A6.78 6.78 0 0 1 55.41 32.22L98.06 32.22A5.15 5.15 0 0 1 102.88 39.18L83.33 91.17A6.78 6.78 0 0 1 76.99 95.57L33.95 95.57A4.88 4.88 0 0 1 29.38 88.97Z"/>
+  <path fill="#3DDC97" d="M55.62 49.49A7.32 7.32 0 0 1 62.47 44.75L111.33 44.75A5.69 5.69 0 0 1 116.66 52.44L102.23 90.82A7.32 7.32 0 0 1 95.38 95.57L41.82 95.57A2.44 2.44 0 0 1 39.53 92.27Z"/>
+  <path fill="#03A384" d="M55.60 49.49A7.32 7.32 0 0 1 62.45 44.75L100.78 44.75L97.92 52.35A6.51 6.51 0 0 1 91.83 56.57L85.78 56.57A5.42 5.42 0 0 0 83.36 57.14L45.63 76.01Z"/>
+  <path fill="#FFFFFF" d="M58.63 78.67A2.49 2.49 0 0 1 61.10 76.53L65.94 76.53A2.49 2.49 0 0 1 68.41 79.37L67.45 86.10A2.49 2.49 0 0 1 64.98 88.24L60.15 88.24A2.49 2.49 0 0 1 57.68 85.40Z"/>
+  <path fill="#FFFFFF" d="M74.03 72.22A2.49 2.49 0 0 1 76.50 70.07L81.33 70.07A2.49 2.49 0 0 1 83.80 72.92L81.93 86.10A2.49 2.49 0 0 1 79.46 88.24L74.63 88.24A2.49 2.49 0 0 1 72.16 85.40Z"/>
+  <path fill="#FFFFFF" d="M89.71 63.81A2.49 2.49 0 0 1 92.18 61.67L97.01 61.67A2.49 2.49 0 0 1 99.48 64.51L96.41 86.10A2.49 2.49 0 0 1 93.94 88.24L89.11 88.24A2.49 2.49 0 0 1 86.64 85.40Z"/>
 </svg>
