@@ -50,7 +50,7 @@ async function createConnectedPair(dataDir: string, viewerHtmlPath = DIST_VIEWER
   };
 }
 
-describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署', () => {
+describe('T1 基础设施契约：UI 资源、元数据边界与本机部署', () => {
   let tmpRoot: string;
   let dataDir: string;
   let originalEnvViewerHtml: string | undefined;
@@ -72,27 +72,33 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
     await fs.rm(tmpRoot, { recursive: true, force: true });
   });
 
-  it('tools/list 暴露三个工具并严格遵守 Surface 与可见性元数据边界', async () => {
+  it('tools/list 暴露正式工具集并严格遵守 Surface 与可见性元数据边界', async () => {
     const pair = await createConnectedPair(dataDir);
     try {
       const { tools } = await pair.client.listTools();
       const byName = new Map(tools.map((t) => [t.name, t]));
 
       expect([...byName.keys()].sort()).toEqual([
-        'app_report_probe',
+        'app_get_widget',
         'open_sidepane_canvas',
         'render_inline_widget',
       ]);
 
       const inlineTool = byName.get('render_inline_widget');
       expect(inlineTool?._meta).toMatchObject({
-        ui: { resourceUri: VIEWER_RESOURCE_URI },
+        ui: {
+          resourceUri: VIEWER_RESOURCE_URI,
+          visibility: ['model', 'app'],
+        },
       });
       expect(inlineTool?._meta?.['com.google.antigravity/ui']).toBeUndefined();
 
       const canvasTool = byName.get('open_sidepane_canvas');
       expect(canvasTool?._meta).toMatchObject({
-        ui: { resourceUri: VIEWER_RESOURCE_URI },
+        ui: {
+          resourceUri: VIEWER_RESOURCE_URI,
+          visibility: ['model', 'app'],
+        },
         'com.google.antigravity/ui': {
           entrypoints: [{ type: 'aux_pane', title: 'Visualize' }],
         },
@@ -100,12 +106,12 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
       const requiredFields = canvasTool?.inputSchema?.required ?? [];
       expect(requiredFields).toEqual([]);
 
-      const probeTool = byName.get('app_report_probe');
-      expect(probeTool?._meta).toMatchObject({
+      const getWidgetTool = byName.get('app_get_widget');
+      expect(getWidgetTool?._meta).toMatchObject({
         ui: { visibility: ['app'] },
       });
-      expect((probeTool?._meta?.ui as Record<string, unknown> | undefined)?.resourceUri).toBeUndefined();
-      expect(probeTool?._meta?.['com.google.antigravity/ui']).toBeUndefined();
+      expect((getWidgetTool?._meta?.ui as Record<string, unknown> | undefined)?.resourceUri).toBeUndefined();
+      expect(getWidgetTool?._meta?.['com.google.antigravity/ui']).toBeUndefined();
     } finally {
       await pair.close();
     }
@@ -159,7 +165,7 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
     }
   });
 
-  it('render_inline_widget 返回轻量 Widget Handle 且严禁回传完整 HTML 原文', async () => {
+  it('render_inline_widget 与 open_sidepane_canvas 返回轻量 Widget Handle 且严禁回传完整 HTML 原文', async () => {
     const pair = await createConnectedPair(dataDir);
     try {
       const sampleHtml = '<div id="box">UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654</div>';
@@ -168,7 +174,6 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
         arguments: {
           title: '销量折线图',
           html: sampleHtml,
-          probe: true,
         },
       });
 
@@ -180,33 +185,20 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
       expect(structured.title).toBe('销量折线图');
       expect(structured.surface).toBe('inline');
       expect(structured.byteLength).toBe(Buffer.byteLength(sampleHtml, 'utf8'));
-      expect(structured.probe).toBe(true);
+      expect(structured.hasInitialState).toBe(false);
       expect(structured.html).toBeUndefined();
-
       expect(JSON.stringify(result)).not.toContain('UNIQUE_HTML_MARKER_DO_NOT_ECHO_987654');
-    } finally {
-      await pair.close();
-    }
-  });
 
-  it('open_sidepane_canvas 支持空参默认视图并支持传参返回轻量 Widget Handle', async () => {
-    const pair = await createConnectedPair(dataDir);
-    try {
       const emptyResult = await pair.client.callTool({
         name: 'open_sidepane_canvas',
         arguments: {},
       });
-
       expect(emptyResult.isError).not.toBe(true);
-      const emptyStructured = emptyResult.structuredContent as Record<string, unknown>;
-      expect(emptyStructured).toMatchObject({
+      expect(emptyResult.structuredContent).toMatchObject({
         surface: 'canvas',
         byteLength: 0,
-        probe: false,
+        isDefaultView: true,
       });
-      expect(typeof emptyStructured.widgetId).toBe('string');
-      expect(typeof emptyStructured.title).toBe('string');
-      expect((emptyStructured.title as string).length).toBeGreaterThan(0);
 
       const canvasHtml = '<section>CANVAS_SECRET_MARKER_12345</section>';
       const withArgs = await pair.client.callTool({
@@ -214,69 +206,16 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
         arguments: {
           title: '架构总览画布',
           html: canvasHtml,
-          probe: true,
         },
       });
-
       expect(withArgs.isError).not.toBe(true);
-      const argsStructured = withArgs.structuredContent as Record<string, unknown>;
-      expect(argsStructured).toMatchObject({
+      expect(withArgs.structuredContent).toMatchObject({
         title: '架构总览画布',
         surface: 'canvas',
         byteLength: Buffer.byteLength(canvasHtml, 'utf8'),
-        probe: true,
+        isDefaultView: false,
       });
-      expect(argsStructured.html).toBeUndefined();
       expect(JSON.stringify(withArgs)).not.toContain('CANVAS_SECRET_MARKER_12345');
-    } finally {
-      await pair.close();
-    }
-  });
-
-  it('app_report_probe 原子写入探针报告至 dataDir 且拒绝非法路径穿越', async () => {
-    const pair = await createConnectedPair(dataDir);
-    try {
-      const reportPayload = {
-        iframeSrcdoc: { allowed: false, reason: 'timeout' },
-        evalTest: { evalAllowed: false, newFunctionAllowed: false },
-        toolInputPartial: { triggered: true, count: 3 },
-        blobUrl: { allowed: true },
-        hostContext: { theme: 'dark', displayMode: 'inline' },
-      };
-
-      const res = await pair.client.callTool({
-        name: 'app_report_probe',
-        arguments: {
-          surface: 'inline',
-          report: reportPayload,
-        },
-      });
-
-      expect(res.isError).not.toBe(true);
-      const expectedFile = path.join(dataDir, 'probe-result-inline.json');
-      const raw = await fs.readFile(expectedFile, 'utf8');
-      const parsed = JSON.parse(raw) as {
-        surface: string;
-        recordedAt: string;
-        report: Record<string, unknown>;
-      };
-
-      expect(parsed.surface).toBe('inline');
-      expect(typeof parsed.recordedAt).toBe('string');
-      expect(parsed.report).toEqual(reportPayload);
-
-      const structured = res.structuredContent as Record<string, unknown>;
-      expect(structured.filePath).toBe(expectedFile);
-      expect(structured.surface).toBe('inline');
-
-      const badRes = await pair.client.callTool({
-        name: 'app_report_probe',
-        arguments: {
-          surface: '../escape',
-          report: { bad: true },
-        },
-      });
-      expect(badRes.isError).toBe(true);
     } finally {
       await pair.close();
     }
@@ -351,7 +290,7 @@ describe('T1 契约测试：MCP Server、UI 资源、探针落盘与本机部署
       await stdioClient.connect(stdioTransport);
       const { tools } = await stdioClient.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
-        'app_report_probe',
+        'app_get_widget',
         'open_sidepane_canvas',
         'render_inline_widget',
       ]);

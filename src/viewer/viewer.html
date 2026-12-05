@@ -17,7 +17,7 @@
       body {
         margin: 0;
         padding: 0;
-        background: var(--color-background-primary, #ffffff);
+        background: transparent;
         color: var(--color-text-primary, #1f2937);
         font-family: var(
           --font-sans,
@@ -34,155 +34,11 @@
 
       #app-shell {
         width: 100%;
-        min-height: 120px;
-      }
-
-      .status-card,
-      .probe-card,
-      .default-canvas {
-        padding: 16px;
-        border: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.35));
-        border-radius: 12px;
-        background: var(--color-background-secondary, rgba(148, 163, 184, 0.08));
-      }
-
-      .header-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 12px;
-        flex-wrap: wrap;
-      }
-
-      .title {
-        margin: 0;
-        font-size: 15px;
-        font-weight: 600;
-        color: var(--color-text-primary, inherit);
-      }
-
-      .badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 500;
-        border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.4));
-        background: var(--color-background-tertiary, rgba(148, 163, 184, 0.14));
-        color: var(--color-text-secondary, inherit);
-      }
-
-      .badge-ok {
-        color: var(--color-text-success, #15803d);
-        border-color: var(--color-border-success, rgba(22, 163, 74, 0.45));
-        background: var(--color-background-success, rgba(22, 163, 74, 0.12));
-      }
-
-      .badge-warn {
-        color: var(--color-text-warning, #b45309);
-        border-color: var(--color-border-warning, rgba(217, 119, 6, 0.45));
-        background: var(--color-background-warning, rgba(217, 119, 6, 0.12));
-      }
-
-      .badge-err {
-        color: var(--color-text-danger, #b91c1c);
-        border-color: var(--color-border-danger, rgba(220, 38, 38, 0.45));
-        background: var(--color-background-danger, rgba(220, 38, 38, 0.12));
-      }
-
-      .probe-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-        gap: 10px;
-        margin-top: 12px;
-      }
-
-      .probe-item {
-        padding: 10px 12px;
-        border-radius: 8px;
-        border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.3));
-        background: var(--color-background-primary, #ffffff);
-      }
-
-      .probe-item-title {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        font-size: 13px;
-        font-weight: 600;
-        margin-bottom: 6px;
-      }
-
-      .probe-detail {
-        margin: 0;
-        font-size: 12px;
-        color: var(--color-text-secondary, #64748b);
-        word-break: break-word;
-      }
-
-      .probe-json {
-        margin: 12px 0 0;
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: var(--color-background-primary, #0f172a);
-        border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.3));
-        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-        font-size: 11.5px;
-        line-height: 1.45;
-        overflow-x: auto;
-        max-height: 260px;
-        white-space: pre-wrap;
-        word-break: break-word;
-      }
-
-      .toolbar-btn {
-        cursor: pointer;
-        padding: 4px 10px;
-        border-radius: 6px;
-        border: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.5));
-        background: var(--color-background-primary, transparent);
-        color: var(--color-text-primary, inherit);
-        font-size: 12px;
-      }
-
-      .toolbar-btn:hover {
-        background: var(--color-background-tertiary, rgba(148, 163, 184, 0.16));
-      }
-
-      .muted {
-        color: var(--color-text-secondary, #64748b);
-        font-size: 12.5px;
-      }
-
-      .error-banner {
-        margin-top: 10px;
-        padding: 10px 12px;
-        border-radius: 8px;
-        border: 1px solid var(--color-border-danger, rgba(220, 38, 38, 0.45));
-        background: var(--color-background-danger, rgba(220, 38, 38, 0.1));
-        color: var(--color-text-danger, #b91c1c);
-        font-size: 12.5px;
-      }
-
-      #widget-stage {
-        width: 100%;
       }
     </style>
   </head>
   <body>
-    <div id="app-shell">
-      <div class="status-card">
-        <div class="header-row">
-          <h1 class="title">AGY Visualize</h1>
-          <span class="badge">正在连接宿主…</span>
-        </div>
-        <p class="muted">等待 MCP Apps 初始化握手与工具参数送达。</p>
-      </div>
-    </div>
+    <div id="app-shell" data-agy-viz-auto-boot="true"></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

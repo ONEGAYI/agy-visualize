@@ -9,6 +9,13 @@ import {
 } from '@modelcontextprotocol/ext-apps/server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { readSafeWidgetFile } from './file-reader.js';
+import { WidgetStore } from './storage.js';
+import {
+  INLINE_MAX_HEIGHT,
+  INLINE_MIN_HEIGHT,
+  type WidgetHandle,
+} from './types.js';
 
 export const VIEWER_RESOURCE_URI = 'ui://agy-visualize/viewer.html';
 export const VIEWER_RESOURCE_MIME_TYPE = RESOURCE_MIME_TYPE;
@@ -18,8 +25,6 @@ export const RESOURCE_CSP_DOMAINS = [
   'https://cdnjs.cloudflare.com',
   'https://esm.sh',
 ] as const;
-
-const SAFE_SURFACE_PATTERN = /^[a-zA-Z0-9_-]{1,32}$/;
 
 const VIEWER_RESOURCE_META = {
   ui: {
@@ -33,6 +38,8 @@ const VIEWER_RESOURCE_META = {
 export interface VisualizeServerOptions {
   dataDir: string;
   viewerHtmlPath?: string;
+  maxWidgets?: number;
+  maxTotalBytes?: number;
 }
 
 function getDefaultViewerHtmlPath(): string {
@@ -48,37 +55,49 @@ function resolveViewerHtmlPath(configuredPath?: string): string {
   return configuredPath ? path.resolve(configuredPath) : getDefaultViewerHtmlPath();
 }
 
-async function atomicWriteJson(filePath: string, data: unknown): Promise<number> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+function errorToolResult(message: string) {
+  return {
+    isError: true as const,
+    content: [
+      {
+        type: 'text' as const,
+        text: message,
+      },
+    ],
+  };
+}
 
-  const serialized = `${JSON.stringify(data, null, 2)}\n`;
-  const byteLength = Buffer.byteLength(serialized, 'utf8');
-  const tmpFile = path.join(
-    dir,
-    `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
-  );
+async function resolveWidgetSource(html?: string, filePath?: string): Promise<string> {
+  const hasHtml = html !== undefined;
+  const hasFilePath = filePath !== undefined;
 
-  await fs.writeFile(tmpFile, serialized, 'utf8');
-  try {
-    await fs.rename(tmpFile, filePath);
-  } catch (err) {
-    // Windows 下极少数场景覆盖 rename 可能触发 EPERM/EEXIST，清理后重试一次
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EPERM' || code === 'EEXIST') {
-      await fs.rm(filePath, { force: true });
-      await fs.rename(tmpFile, filePath);
-    } else {
-      await fs.rm(tmpFile, { force: true });
-      throw err;
-    }
+  if (hasHtml && hasFilePath) {
+    throw new Error('参数错误：html 与 filePath 只能二选一传入，不能同时提供。');
+  }
+  if (!hasHtml && !hasFilePath) {
+    throw new Error('参数错误：必须提供 html 或 filePath 之一。');
   }
 
-  return byteLength;
+  if (hasHtml) {
+    if (html.trim().length === 0) {
+      throw new Error('参数错误：html 内容不能为空。');
+    }
+    return html;
+  }
+
+  const safeFile = await readSafeWidgetFile(filePath!);
+  if (safeFile.content.trim().length === 0) {
+    throw new Error(`文件内容为空：${safeFile.realPath}`);
+  }
+  return safeFile.content;
 }
 
 export function createVisualizeServer(options: VisualizeServerOptions): McpServer {
-  const dataDir = path.resolve(options.dataDir);
+  const store = new WidgetStore({
+    dataDir: options.dataDir,
+    maxWidgets: options.maxWidgets,
+    maxTotalBytes: options.maxTotalBytes,
+  });
   const configuredViewerPath = options.viewerHtmlPath;
 
   const server = new McpServer(
@@ -99,7 +118,7 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
     'AGY Visualize Viewer',
     VIEWER_RESOURCE_URI,
     {
-      description: '单文件 MCP Apps 可视化 Viewer 与 AGY 运行时探针外壳',
+      description: '单文件 MCP Apps 可视化 Viewer',
       mimeType: VIEWER_RESOURCE_MIME_TYPE,
       _meta: VIEWER_RESOURCE_META,
     },
@@ -125,11 +144,26 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
     {
       title: '渲染内联 Widget',
       description:
-        '在对话流内联表面渲染自定义 HTML/SVG 交互式可视化 Widget，并返回轻量 Widget Handle。',
+        '在对话流内联表面渲染自定义 HTML/SVG 交互式可视化 Widget（支持直接传入 html 或安全本地 filePath），并返回轻量 Widget Handle。',
       inputSchema: {
         title: z.string().min(1).describe('Widget 标题'),
-        html: z.string().describe('待渲染的 HTML/SVG 源码'),
-        probe: z.boolean().optional().describe('是否启用 T1 运行时能力探针模式'),
+        html: z.string().optional().describe('待渲染的 HTML/SVG 源码（与 filePath 二选一）'),
+        filePath: z
+          .string()
+          .optional()
+          .describe('本地 .html / .htm / .svg 文件绝对路径（与 html 二选一，≤ 5 MiB）'),
+        description: z.string().optional().describe('Widget 简短说明（可选）'),
+        widgetId: z.string().optional().describe('指定复用或更新的 Widget ID（可选）'),
+        initialState: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('初始交互状态 JSON 对象（可选，≤ 256 KiB）'),
+        maxHeight: z
+          .number()
+          .min(INLINE_MIN_HEIGHT)
+          .max(INLINE_MAX_HEIGHT)
+          .optional()
+          .describe('内联卡片最大高度（像素，150–800，默认 800）'),
       },
       _meta: {
         ui: {
@@ -143,28 +177,31 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
         openWorldHint: false,
       },
     },
-    async ({ title, html, probe }) => {
-      const widgetId = crypto.randomUUID();
-      const byteLength = Buffer.byteLength(html, 'utf8');
-      const isProbe = Boolean(probe);
+    async ({ title, html, filePath, description, widgetId, initialState, maxHeight }) => {
+      try {
+        const resolvedHtml = await resolveWidgetSource(html, filePath);
+        const handle = await store.saveWidget({
+          widgetId,
+          title: title.trim(),
+          surface: 'inline',
+          html: resolvedHtml,
+          description: description?.trim() ? description.trim() : undefined,
+          maxHeight,
+          initialState,
+        });
 
-      const handle = {
-        widgetId,
-        title,
-        surface: 'inline' as const,
-        byteLength,
-        probe: isProbe,
-      };
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `已渲染内联 Widget「${title}」（widgetId=${widgetId}，${byteLength} bytes，probe=${isProbe}）。`,
-          },
-        ],
-        structuredContent: handle,
-      };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `已渲染内联 Widget「${handle.title}」（widgetId=${handle.widgetId}，${handle.byteLength} bytes）。`,
+            },
+          ],
+          structuredContent: handle as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return errorToolResult(err instanceof Error ? err.message : String(err));
+      }
     },
   );
 
@@ -174,11 +211,20 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
     {
       title: '打开侧栏画布',
       description:
-        '在侧栏全高画布表面（aux_pane）展示交互式可视化 Widget；无参调用时展示默认欢迎画布。',
+        '在侧栏全高画布表面（aux_pane）展示交互式可视化 Widget；无参调用时展示默认视图，传入 widgetId 可加载已有 Widget，传入 html 或 filePath 则保存并刷新画布。',
       inputSchema: {
+        widgetId: z.string().optional().describe('要加载的已有 Widget ID（可选）'),
         title: z.string().optional().describe('画布标题（可选）'),
-        html: z.string().optional().describe('待渲染的 HTML/SVG 源码（可选）'),
-        probe: z.boolean().optional().describe('是否启用 T1 运行时能力探针模式（可选）'),
+        html: z.string().optional().describe('待渲染的 HTML/SVG 源码（可选，与 filePath 二选一）'),
+        filePath: z
+          .string()
+          .optional()
+          .describe('本地 .html / .htm / .svg 文件绝对路径（可选，与 html 二选一，≤ 5 MiB）'),
+        description: z.string().optional().describe('Widget 简短说明（可选）'),
+        initialState: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('初始交互状态 JSON 对象（可选，≤ 256 KiB）'),
       },
       _meta: {
         ui: {
@@ -194,89 +240,122 @@ export function createVisualizeServer(options: VisualizeServerOptions): McpServe
         openWorldHint: false,
       },
     },
-    async ({ title, html, probe }) => {
-      const widgetId = crypto.randomUUID();
-      const resolvedTitle = title?.trim() || 'Visualize 画布';
-      const byteLength = html ? Buffer.byteLength(html, 'utf8') : 0;
-      const isProbe = Boolean(probe);
-      const isDefaultView = !html && !isProbe;
+    async ({ widgetId, title, html, filePath, description, initialState }) => {
+      try {
+        const hasNewSource = html !== undefined || filePath !== undefined;
 
-      const handle = {
-        widgetId,
-        title: resolvedTitle,
-        surface: 'canvas' as const,
-        byteLength,
-        probe: isProbe,
-        isDefaultView,
-      };
+        if (hasNewSource) {
+          const resolvedHtml = await resolveWidgetSource(html, filePath);
+          const resolvedTitle = title?.trim() || 'Visualize 画布';
+          const saved = await store.saveWidget({
+            widgetId,
+            title: resolvedTitle,
+            surface: 'canvas',
+            html: resolvedHtml,
+            description: description?.trim() ? description.trim() : undefined,
+            initialState,
+          });
+          const handle: WidgetHandle = {
+            ...saved,
+            isDefaultView: false,
+          };
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: isDefaultView
-              ? `已打开侧栏画布默认视图「${resolvedTitle}」（widgetId=${widgetId}）。`
-              : `已在侧栏画布渲染「${resolvedTitle}」（widgetId=${widgetId}，${byteLength} bytes，probe=${isProbe}）。`,
-          },
-        ],
-        structuredContent: handle,
-      };
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `已在侧栏画布渲染「${handle.title}」（widgetId=${handle.widgetId}，${handle.byteLength} bytes）。`,
+              },
+            ],
+            structuredContent: handle as unknown as Record<string, unknown>,
+          };
+        }
+
+        if (widgetId !== undefined) {
+          const loaded = await store.getWidgetHandle(
+            widgetId,
+            'canvas',
+            title?.trim() ? title.trim() : undefined,
+          );
+          if (!loaded) {
+            return errorToolResult(`未找到指定 Widget：${widgetId}`);
+          }
+          const handle: WidgetHandle = {
+            ...loaded,
+            isDefaultView: false,
+          };
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `已在侧栏画布打开「${handle.title}」（widgetId=${handle.widgetId}，${handle.byteLength} bytes）。`,
+              },
+            ],
+            structuredContent: handle as unknown as Record<string, unknown>,
+          };
+        }
+
+        const resolvedTitle = title?.trim() || 'Visualize 画布';
+        const defaultHandle: WidgetHandle = {
+          widgetId: crypto.randomUUID(),
+          title: resolvedTitle,
+          surface: 'canvas',
+          byteLength: 0,
+          hasInitialState: false,
+          isDefaultView: true,
+        };
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `已打开侧栏画布默认视图「${defaultHandle.title}」（widgetId=${defaultHandle.widgetId}）。`,
+            },
+          ],
+          structuredContent: defaultHandle as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return errorToolResult(err instanceof Error ? err.message : String(err));
+      }
     },
   );
 
   registerAppTool(
     server,
-    'app_report_probe',
+    'app_get_widget',
     {
-      title: '上报运行时探针结果',
-      description: '仅限 Viewer 内部调用：将 AGY 运行时探针结果原子落盘到插件数据目录。',
+      title: '读取持久化 Widget 源码',
+      description:
+        '仅限 Viewer 内部调用：按 widgetId 与分块索引读取已落盘的 Widget 源码及元信息（每块最大 512 KiB）。',
       inputSchema: {
-        surface: z.string().min(1).describe('探测所处的 Surface 标识（如 inline / canvas）'),
-        report: z.record(z.string(), z.unknown()).describe('运行时探针采集的结构化结果'),
+        widgetId: z.string().min(1).describe('目标 Widget ID'),
+        chunkIndex: z.number().int().min(0).optional().describe('分块索引（从 0 开始，默认 0）'),
       },
       _meta: {
         ui: {
           visibility: ['app'],
         },
       },
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
     },
-    async ({ surface, report }) => {
-      if (!SAFE_SURFACE_PATTERN.test(surface)) {
+    async ({ widgetId, chunkIndex }) => {
+      try {
+        const chunk = await store.getWidgetChunk(widgetId, chunkIndex ?? 0);
         return {
-          isError: true,
           content: [
             {
               type: 'text',
-              text: `非法 surface 名称：${surface}（仅允许字母、数字、下划线与连字符）`,
+              text: `已读取 Widget「${chunk.title}」分块 ${chunk.chunkIndex + 1}/${chunk.totalChunks}（${chunk.byteLength} bytes）。`,
             },
           ],
+          structuredContent: chunk as unknown as Record<string, unknown>,
         };
+      } catch (err) {
+        return errorToolResult(err instanceof Error ? err.message : String(err));
       }
-
-      const recordedAt = new Date().toISOString();
-      const filePath = path.join(dataDir, `probe-result-${surface}.json`);
-      const payload = {
-        surface,
-        recordedAt,
-        report,
-      };
-
-      const byteLength = await atomicWriteJson(filePath, payload);
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `探针报告已保存：${filePath}（${byteLength} bytes）`,
-          },
-        ],
-        structuredContent: {
-          surface,
-          filePath,
-          recordedAt,
-          byteLength,
-        },
-      };
     },
   );
 
