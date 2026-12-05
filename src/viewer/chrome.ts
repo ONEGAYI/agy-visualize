@@ -66,6 +66,7 @@ function ensureChromeFallbackStyles(doc: Document): void {
       min-height: 260px;
     }
     .agy-viz-viewer[data-surface="canvas"] {
+      height: 100vh;
       min-height: 100vh;
       border-radius: 0;
       border-left: 0;
@@ -299,6 +300,9 @@ function ensureChromeFallbackStyles(doc: Document): void {
     .agy-viz-frame-host {
       width: 100%;
       flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
       position: relative;
       overflow: auto;
     }

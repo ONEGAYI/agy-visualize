@@ -92,6 +92,7 @@ export function mountWidgetFrame(options: MountWidgetFrameOptions): MountedWidge
   iframe.style.background = 'transparent';
 
   if (surface === 'canvas') {
+    iframe.style.flex = '1 1 auto';
     iframe.style.height = '100%';
     iframe.style.minHeight = '240px';
   } else {

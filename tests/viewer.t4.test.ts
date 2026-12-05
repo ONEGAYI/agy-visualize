@@ -633,4 +633,44 @@ describe('T4 前端契约测试：双 Surface 工具栏、强制确认浮层、r
       await server.close();
     }
   });
+
+  it('Canvas 模式外层定高 100vh 且 frame-host 为 flex 容器，保证子 iframe 撑满整个侧栏高度而非退化为 240px', async () => {
+    const server = createVisualizeServer({ dataDir });
+    const mcpClient = new Client({ name: 't4-viewer-client-4', version: '0.1.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    const canvasViewer = await mountConnectedViewer(mcpClient, {
+      displayMode: 'fullscreen',
+      canvasSyncOptions: { heartbeatIntervalMs: 5000, heartbeatRafTimeoutMs: 200 },
+    });
+    try {
+      const openCanvasRes = await mcpClient.callTool({
+        name: 'open_sidepane_canvas',
+        arguments: {
+          title: '全高布局回归验证',
+          html: '<div id="tall" style="height:900px">TALL_CANVAS</div>',
+        },
+      });
+      await canvasViewer.hostBridge.sendToolResult(
+        openCanvasRes as Parameters<AppBridge['sendToolResult']>[0],
+      );
+
+      await waitForCondition(() => Boolean(canvasViewer.root.querySelector('iframe')));
+      const chromeStyle = document.getElementById('agy-viz-chrome-styles')?.textContent ?? '';
+      expect(chromeStyle).toMatch(
+        /\.agy-viz-viewer\[data-surface="canvas"\]\s*\{[^}]*(?:^|[\s;])height:\s*100vh/,
+      );
+      expect(chromeStyle).toMatch(
+        /\.agy-viz-frame-host\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/,
+      );
+      const iframe = canvasViewer.root.querySelector('iframe') as HTMLIFrameElement;
+      expect(iframe.style.flex).toContain('1');
+      expect(iframe.style.height).toBe('100%');
+    } finally {
+      await canvasViewer.close();
+      await mcpClient.close();
+      await server.close();
+    }
+  });
 });
