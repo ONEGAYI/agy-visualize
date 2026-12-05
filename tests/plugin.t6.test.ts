@@ -223,9 +223,26 @@ describe('T6 插件完整性契约：manifest、路由规则、模块化 Skill�
     }
   });
 
-  it('README.md 存在且覆盖核心能力、对比、安装部署、工具与 Bridge、离线库、CDN 及开发测试指引', async () => {
+  it('README.md 存在且覆盖核心能力、对比、安装部署、工具与 Bridge、离线库、CDN、远端海报图及开发测试指引', async () => {
     const readme = await fs.readFile(path.join(REPO_ROOT, 'README.md'), 'utf8');
     expect(readme.trim().length).toBeGreaterThan(500);
+    // AGY 插件概览页须以标准 Markdown 开头，禁止裸 HTML 相对路径头图导致裂图
+    expect(readme.trimStart().startsWith('# ')).toBe(true);
+    expect(readme).not.toMatch(/<img\s+[^>]*src=["'](?!https?:\/\/)/i);
+
+    const expectedImages = [
+      'hero-banner.png',
+      'before-after-chat.png',
+      'sidepane-workflow.png',
+      'theme-share-interact.png',
+      'plugin-real-host-ui.png',
+    ];
+    for (const imgName of expectedImages) {
+      const remoteUrl = `https://raw.githubusercontent.com/ONEGAYI/agy-visualize/main/docs/images/${imgName}`;
+      expect(readme).toContain(remoteUrl);
+      const stat = await fs.stat(path.join(REPO_ROOT, 'docs', 'images', imgName));
+      expect(stat.size).toBeGreaterThan(10_000);
+    }
 
     for (const keyword of [
       'generative_ui',
@@ -273,6 +290,7 @@ describe('T6 插件完整性契约：manifest、路由规则、模块化 Skill�
     const expectedFiles = [
       'plugin.json',
       'mcp_config.json',
+      'README.md',
       'dist/server.mjs',
       'dist/viewer.html',
       'assets/logo.svg',

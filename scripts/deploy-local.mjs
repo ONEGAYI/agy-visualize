@@ -45,6 +45,7 @@ async function assertRequiredArtifacts() {
     path.join(REPO_ROOT, 'dist', 'viewer.html'),
     path.join(REPO_ROOT, 'plugin.json'),
     path.join(REPO_ROOT, 'mcp_config.json'),
+    path.join(REPO_ROOT, 'README.md'),
     path.join(REPO_ROOT, 'assets', 'logo.svg'),
     path.join(REPO_ROOT, 'rules', 'AGENTS.md'),
     path.join(REPO_ROOT, 'skills', 'visualize', 'SKILL.md'),
@@ -75,24 +76,20 @@ async function main() {
 
   await fs.mkdir(targetDir, { recursive: true });
 
-  const requiredEntries = ['plugin.json', 'mcp_config.json', 'dist', 'assets', 'rules', 'skills'];
-  const optionalEntries = ['README.md'];
+  const requiredEntries = [
+    'plugin.json',
+    'mcp_config.json',
+    'README.md',
+    'dist',
+    'assets',
+    'rules',
+    'skills',
+  ];
   const copied = [];
 
   for (const entry of requiredEntries) {
     await copyEntryClean(path.join(REPO_ROOT, entry), path.join(targetDir, entry));
     copied.push(entry);
-  }
-
-  for (const entry of optionalEntries) {
-    const srcPath = path.join(REPO_ROOT, entry);
-    const destPath = path.join(targetDir, entry);
-    if (await exists(srcPath)) {
-      await copyEntryClean(srcPath, destPath);
-      copied.push(entry);
-    } else {
-      await fs.rm(destPath, { recursive: true, force: true });
-    }
   }
 
   console.log(`已洁净部署 agy-visualize 到: ${targetDir}`);
