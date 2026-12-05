@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="AGY Visualize Logo">
+  <defs>
+    <linearGradient id="agyv-frame" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="agyv-line" x1="32" y1="84" x2="96" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+  </defs>
+  <!-- 约 10% 留白的外框 (14..114) -->
+  <rect x="14" y="14" width="100" height="100" rx="22" fill="#0F172A" fill-opacity="0.9" stroke="url(#agyv-frame)" stroke-width="4.5"/>
+  <!-- 顶部轻提示点 -->
+  <circle cx="32" cy="31" r="3.5" fill="#F43F5E"/>
+  <circle cx="44" cy="31" r="3.5" fill="#F59E0B"/>
+  <circle cx="56" cy="31" r="3.5" fill="#10B981"/>
+  <line x1="22" y1="42" x2="106" y2="42" stroke="#475569" stroke-width="2" stroke-opacity="0.7"/>
+  <!-- 柱状图与折线组合 -->
+  <rect x="30" y="76" width="12" height="22" rx="3.5" fill="#38BDF8" fill-opacity="0.85"/>
+  <rect x="49" y="64" width="12" height="34" rx="3.5" fill="#6366F1" fill-opacity="0.9"/>
+  <rect x="68" y="70" width="12" height="28" rx="3.5" fill="#818CF8" fill-opacity="0.85"/>
+  <rect x="87" y="54" width="12" height="44" rx="3.5" fill="#2DD4BF" fill-opacity="0.9"/>
+  <path d="M36 69 L55 56 L74 62 L93 48" stroke="url(#agyv-line)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="69" r="3.5" fill="#F8FAFC" stroke="#0EA5E9" stroke-width="2"/>
+  <circle cx="55" cy="56" r="3.5" fill="#F8FAFC" stroke="#6366F1" stroke-width="2"/>
+  <circle cx="74" cy="62" r="3.5" fill="#F8FAFC" stroke="#8B5CF6" stroke-width="2"/>
+  <circle cx="93" cy="48" r="3.5" fill="#F8FAFC" stroke="#14B8A6" stroke-width="2"/>
+</svg>
